@@ -58,3 +58,35 @@ async def test_http_failure_is_distinct_from_missing_rate():
     ) as client:
         with pytest.raises(FXRateUnavailableError, match="не ответил"):
             await CBRRateAdapter(client=client).get_rate("USD", date(2026, 10, 25))
+
+
+@pytest.mark.asyncio
+async def test_currency_list_contains_ruble_and_every_available_rate():
+    extra = b"""<Valute><CharCode>AED</CharCode><Nominal>1</Nominal><Value>22</Value></Valute>
+    <Valute><CharCode>USD</CharCode><Nominal>1</Nominal><Value>80</Value></Valute>
+    <Valute><CharCode>BAD</CharCode><Nominal>0</Nominal><Value>10</Value></Valute>
+    <Valute><CharCode>XYZ</CharCode><Nominal>1</Nominal><Value>NaN</Value></Valute>
+    <Valute><CharCode>usd</CharCode><Nominal>1</Nominal><Value>80</Value></Valute>"""
+    document = DAILY_XML.replace(b"</ValCurs>", extra + b"</ValCurs>")
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=document))
+    ) as client:
+        adapter = CBRRateAdapter(client=client)
+        codes = await adapter.get_currencies(date(2026, 10, 25))
+        assert codes == ["RUB", "USD", "CNY", "AED"]
+        for code in codes:
+            assert (await adapter.get_rate(code, date(2026, 10, 25))).rub_per_unit > 0
+
+
+@pytest.mark.asyncio
+async def test_currency_list_rejects_future_document_and_provider_failure():
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=DAILY_XML))
+    ) as client:
+        with pytest.raises(FXRateUnavailableError):
+            await CBRRateAdapter(client=client).get_currencies(date(2026, 10, 22))
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(503))
+    ) as client:
+        with pytest.raises(FXRateUnavailableError):
+            await CBRRateAdapter(client=client).get_currencies(date(2026, 10, 25))

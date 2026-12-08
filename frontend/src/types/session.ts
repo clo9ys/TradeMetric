@@ -1,5 +1,5 @@
 export type Page = 'login' | 'new' | 'history' | 'admin' | 'adm_new' | 'adm_history';
-export type Currency = 'RUB' | 'USD' | 'EUR';
+export type Currency = string;
 
 export interface TradeRow {
   id: string;

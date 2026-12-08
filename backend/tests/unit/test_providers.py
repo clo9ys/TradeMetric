@@ -110,8 +110,10 @@ async def test_cbonds_embedded_error_is_unavailable() -> None:
 
 
 @pytest.mark.asyncio
-async def test_synthetic_cbonds_http_flow_sorts_tradings() -> None:
+@pytest.mark.parametrize("currency", ["RUB", "USD", "EUR", "CNY", "AED", "KZT", "XDR"])
+async def test_synthetic_cbonds_http_flow_sorts_tradings(currency: str) -> None:
     emission, trading = synthetic_cbonds_responses()
+    emission["currency_name"] = currency
     paths = []
     credential = uuid.uuid4().hex
 
@@ -129,6 +131,8 @@ async def test_synthetic_cbonds_http_flow_sorts_tradings() -> None:
         adapter = CbondsAdapter(login=credential, password=credential, client=client)
         bond = await adapter.get_bond(ISIN)
     assert bond.quote_value == Decimal("986.12")
+    assert bond.isin == ISIN
+    assert bond.currency == currency
     assert paths == ["/services/json/get_emissions/", "/services/json/get_tradings/"]
 
 
