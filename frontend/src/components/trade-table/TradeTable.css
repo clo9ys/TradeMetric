@@ -16,3 +16,26 @@
 .delete-button:hover:not(:disabled) { color: var(--color-error); }
 
 .filled-field { font-family: inherit; font-size: .9375rem; font-weight: 400; color: var(--color-heading); background: var(--color-input); }
+.quantity-direction { display: none; }
+@media (max-width: 760px) {
+  .trade-table-scroll { overflow: visible; }
+  .trade-table, .trade-table tbody { display: block; min-width: 0; width: 100%; }
+  .trade-table colgroup, .trade-table thead { display: none; }
+  .trade-table tbody { display: grid; gap: 12px; padding: 12px; }
+  .trade-table tr { display: grid; grid-template-columns: minmax(0, 1fr) 90px; gap: 12px; padding: 16px; border: 1px solid var(--color-border); border-radius: 10px; }
+  .trade-table td, .trade-table td.row-number { display: block; height: auto; min-width: 0; padding: 0; border: 0; font-size: 15px; }
+  .trade-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 6px; color: var(--color-text); font-size: 13px; font-weight: 400; }
+  .trade-table .row-number { grid-column: 1; grid-row: 1; align-self: center; color: var(--color-heading); }
+  .trade-table .row-number::before { content: 'Сделка '; }
+  .trade-table td:nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
+  .trade-table td:nth-child(3) { grid-row: 4; grid-column: 1 / -1; }
+  .trade-table td:nth-child(4) { grid-row: 3; grid-column: 2; }
+  .trade-table td:nth-child(5) { grid-row: 5; grid-column: 1 / -1; }
+  .trade-table td:nth-child(6) { grid-row: 3; grid-column: 1; }
+  .trade-table td.delete-cell { grid-row: 1; grid-column: 2; justify-self: end; }
+  .trade-table td:nth-child(3):has(.empty-field:not(.filled-field)), .trade-table td:nth-child(5):has(.empty-field:not(.filled-field)) { display: none; }
+  .trade-table .trade-input { min-height: 48px; height: 48px; font-size: 16px; padding: 10px 12px; }
+  .trade-table .empty-field { min-height: 48px; padding: 10px 12px; font-size: 14px; }
+  .trade-table .delete-button { left: 0; width: 44px; height: 44px; }
+  .quantity-direction { display: block; min-height: 44px; padding: 8px 0; border: 0; background: transparent; color: var(--color-brand); font-size: 12px; text-align: left; }
+}

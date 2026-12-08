@@ -14,7 +14,7 @@ export function readUsers(): { users: AdminUser[]; error: string } {
     const data: unknown = JSON.parse(raw);
     if (!Array.isArray(data) || !data.every(item => item && typeof item.id === 'string' && typeof item.login === 'string' && ['user', 'admin'].includes(item.role) && typeof item.active === 'boolean' && typeof item.createdAt === 'string') || !data.some(item => item.id === CURRENT_USER_ID && item.active && item.role === 'admin') || new Set(data.map(item => item.id)).size !== data.length) throw new Error();
     return { users: data as AdminUser[], error: '' };
-  } catch { return { users: initialUsers, error: 'Не удалось прочитать сохранённый список. Показаны исходные демо-пользователи.' }; }
+  } catch { return { users: initialUsers, error: 'Не удалось прочитать сохранённый список. Показаны исходные пользователи.' }; }
 }
 export function writeUsers(users: AdminUser[]): boolean {
   try { localStorage.setItem(KEY, JSON.stringify(users)); return true; } catch { return false; }

@@ -49,3 +49,22 @@ test('clears the displayed currency for an empty, unknown or incomplete ISIN', (
   assert.deepEqual(currencyCells([cnyIsin], instruments), ['CNY']);
   assert.deepEqual(currencyCells(['', rubIsin, cnyIsin.slice(0, -1)], instruments), ['—', '—', '—']);
 });
+
+function findElement(node, predicate) {
+  if (!node || typeof node !== 'object') return undefined;
+  if (predicate(node)) return node;
+  for (const child of [node.props?.children].flat(Infinity)) {
+    const found = findElement(child, predicate);
+    if (found) return found;
+  }
+}
+for (const [quantity, expected] of [['10', '-10'], ['-5', '5'], ['', '-']]) {
+  test('direction toggle preserves quantity: ' + quantity, () => {
+    let changed;
+    const tree = TradeTable({ rows: [{ id: 'line', isin: rubIsin, quantity }], onChange: (...args) => { changed = args; } });
+    const toggle = findElement(tree, node => node.props?.['aria-label'] === 'Короткая позиция, строка 1');
+    assert.ok(toggle);
+    toggle.props.onClick();
+    assert.deepEqual(changed, ['line', 'quantity', expected]);
+  });
+}

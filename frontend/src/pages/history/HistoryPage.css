@@ -1,19 +1,28 @@
-.history-page > h1 { color: var(--color-heading); font-size: 1.5rem; line-height: 1.4; margin: 0 0 1rem; }
-.history-page > p { margin: .5rem 0 1rem; }
-.history-list { display: flex; align-items: stretch; gap: 1rem; overflow-x: auto; padding: .125rem .125rem .875rem; }
-.history-item { width: 17rem; flex-shrink: 0; display: flex; flex-direction: column; gap: .5rem; text-align: left; padding: 1rem 1.125rem; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: .75rem; color: var(--color-text); font-family: inherit; font-size: .8rem; font-weight: 400; line-height: 1.5; transition: border-color .15s ease, background-color .15s ease; }
-.history-item strong { color: var(--color-heading); font-size: .95rem; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
-.history-item span { overflow-wrap: anywhere; }
-.history-item:hover { border-color: #a9bce5; background: #f8faff; }
-.history-item-selected, .history-item-selected:hover { border-color: var(--color-primary); background: #f3f7ff; box-shadow: 0 0 0 1px var(--color-primary); }
-.history-detail { margin-top: 1.25rem; }
-.history-detail .session-name-heading { justify-content: space-between; flex-wrap: wrap; gap: 1rem; margin: 0 0 1.25rem; }
-.history-detail .session-name-heading h2 { font-size: 1.5rem; line-height: 1.4; }
-.history-detail .rename-session { min-height: 2.75rem; padding: .65rem 1rem; border-radius: .65rem; color: var(--color-accent); border-color: var(--color-accent); transition: color .15s ease, border-color .15s ease; }
-.history-detail .rename-session:hover { background: var(--color-surface); color: #263c96; border-color: #263c96; }
-.history-detail .session-name-controls { flex-wrap: wrap; }
-.history-detail .session-name-controls .button { min-height: 3rem; padding: .65rem 1rem; border-radius: .75rem; font-size: 1rem; transition: color .15s ease, border-color .15s ease, background-color .15s ease; }
-.history-detail .button-secondary:hover:not(:disabled) { background: var(--color-surface); color: #263c96; border-color: #263c96; }
-.history-detail .button-primary:hover:not(:disabled) { background: #0955d6; border-color: #104db8; color: var(--color-surface); filter: none; }
-@media (max-width: 760px) { .history-list { gap: .75rem; } .history-item { width: min(17rem, 80vw); } }
-@media (prefers-reduced-motion: reduce) { .history-item, .history-detail .rename-session, .history-detail .button { transition: none; } }
+.history-page { color: var(--color-heading); }
+.history-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
+.history-heading h1 { margin: 0; font-size: 22px; line-height: 1.4; }
+.history-heading p, .history-count, .history-limit { color: var(--color-text); font-size: 14px; line-height: 1.6; }
+.history-heading p { margin: 6px 0 0; }
+.history-filters { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 16px; margin: 0 0 16px; }
+.history-search { display: flex; flex: 0 1 36rem; width: 36rem; max-width: 100%; min-width: 0; flex-direction: column; gap: 10px; }
+.history-search > span, .history-filters .date-field > label { margin: 0 0 10px; color: var(--color-heading); font-size: 16px; line-height: 22px; font-weight: 500; }
+.history-search > span { margin: 0; }
+.history-search input { width: 100%; height: 48px; min-height: 48px; padding: .75rem 1rem; border: 1px solid var(--color-border); border-radius: .5rem; background: var(--color-surface); color: var(--color-heading); font: inherit; font-size: 16px; }
+.history-filters .date-field { flex: 0 0 170px; min-width: 0; }
+.history-filters > .compact-button { align-self: flex-end; margin-top: 0; min-height: 48px; }
+.history-count { margin: 0 0 12px; }
+.history-list { display: flex; align-items: stretch; gap: 14px; overflow-x: auto; padding: 2px 2px 12px; }
+.history-item { flex: 0 0 260px; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 8px; min-height: 112px; padding: 16px 18px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); color: var(--color-text); text-align: left; font: inherit; font-size: 14px; line-height: 1.5; }
+.history-item strong { color: var(--color-heading); font-size: 16px; font-weight: 500; overflow-wrap: anywhere; }
+.history-item time { font-size: 14px; }
+.history-item > span { font-size: 13px; font-variant-numeric: tabular-nums; }
+.history-item:hover { border-color: var(--color-accent); background: var(--color-input); }
+.history-item-selected, .history-item-selected:hover { border-color: var(--color-primary); box-shadow: 0 0 0 1px var(--color-primary); background: var(--color-input); }
+.history-detail { margin-top: 24px; }
+.history-detail .session-name-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin: 0 0 12px; }
+.history-detail .session-name-heading h2 { margin: 0; font-size: 22px; line-height: 1.4; }
+.history-detail .rename-session { min-height: 44px; padding: 10px 14px; border: 1px solid var(--color-border); border-radius: 8px; color: var(--color-brand); background: var(--color-surface); font-size: 15px; font-weight: 400; }
+.history-detail .rename-session:hover { background: var(--color-input); border-color: var(--color-accent); }
+.history-detail .result-provenance { margin-top: 0; font-size: 14px; }
+.history-limit { margin: 16px 0 0; }
+@media (max-width: 760px) { .history-search { flex-basis: 100%; width: 100%; max-width: 36rem; } .history-filters .date-field { flex: 1 1 140px; } .history-filters > .compact-button { margin-top: 0; } .history-item { flex-basis: min(260px, 80vw); } }

@@ -27,3 +27,7 @@
   .currency-picker { margin: 0 0 0 auto; }
   .tab { font-size: 1.25rem; padding-inline: .75rem; }
 }
+
+.currency-picker-option:disabled { cursor: not-allowed; opacity: .6; }
+.currency-picker-option:disabled:hover { background: transparent; color: var(--color-text); }
+@media (max-width: 480px) { .workspace-header { align-items: stretch; gap: .75rem; flex-direction: column-reverse; } .currency-picker { align-self: flex-end; } .tab { font-size: 1.25rem; padding: .75rem .75rem .5rem; } }

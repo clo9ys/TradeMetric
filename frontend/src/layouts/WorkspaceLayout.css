@@ -26,3 +26,4 @@
 .app-shell .clear-draft-button { font-weight: 500; }
 
 .app-shell .metric-card h2 { font-weight: 450; }
+@media (max-width: 760px) { .workspace { padding: 16px; padding-bottom: max(24px, env(safe-area-inset-bottom)); } .workspace-content { margin-top: 20px; } input, select, textarea { scroll-margin-block: 96px; } }

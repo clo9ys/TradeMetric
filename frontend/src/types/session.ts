@@ -24,7 +24,18 @@ export interface DemoCalculationResult {
   currency: 'RUB';
   total_dv01_rub: string;
   total_fair_value_rub: string;
-  trades: { isin: string; issue_name?: string; issuer_name?: string; currency?: string; coupon_type?: 'fixed' | 'floating'; quantity: number; fair_value_rub: string; dv01_rub: string }[];
+  trades: CalculationTrade[];
+}
+
+export interface CalculationTrade {
+  isin: string;
+  issue_name?: string;
+  issuer_name?: string;
+  currency?: string;
+  coupon_type?: 'fixed' | 'floating';
+  quantity: number;
+  fair_value_rub: string;
+  dv01_rub: string;
 }
 
 export interface TradeRowError {

@@ -39,3 +39,23 @@
 .login-card .button-primary { transition: background-color .15s ease, border-color .15s ease; }
 .login-card .button-primary:hover:not(:disabled) { background-color: #0955d6; border-color: #104db8; color: var(--color-surface); filter: none; }
 @media (prefers-reduced-motion: reduce) { .login-card .button-primary { transition: none; } }
+
+.login-page { gap: 3rem; grid-template-columns: minmax(0, 1fr) minmax(20rem, 27rem); max-width: 76rem; padding: 4rem 3rem; }
+.login-brand { margin: 0 0 2rem; }
+.login-brand h1 { font-size: 3.5rem; }
+.login-brand > p { font-size: 1rem; text-align: left; margin-top: .5rem; }
+.login-description { font-size: 1.5rem; line-height: 1.6; max-width: 25rem; }
+.login-card { padding: 2rem; border: 1px solid var(--color-border); border-radius: .75rem; }
+.login-card h2 { margin-bottom: 1.5rem; font-size: 1.5rem; }
+.login-card form { gap: 1rem; }
+.login-field label { display: block; margin-bottom: .375rem; color: var(--color-heading); font-size: .8125rem; }
+.login-card input { height: 2.875rem; padding: .5rem .75rem; border-width: 1px; border-radius: .4375rem; font-size: 1rem; }
+.login-card .button { min-height: 2.875rem; padding: .5rem 1rem; margin-top: .25rem; border-width: 1px; border-radius: .4375rem; font-size: 1rem; }
+.login-field-error { position: static; margin-top: .375rem; font-size: .75rem; }
+.login-demo-link { display: block; min-height: 2.75rem; padding: .75rem 0; margin-top: .75rem; color: var(--color-brand); font-size: .875rem; text-align: center; }
+.login-demo-link:hover { text-decoration: underline; }
+.login-demo-note { margin: .25rem 0 0; color: var(--color-text); font-size: .75rem; line-height: 1.6; }
+.login-summary { font-size: .875rem; line-height: 1.6; }
+.account-summary { display: flex; flex-direction: column; gap: .75rem; }
+.account-summary p { line-height: 1.6; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .login-page { display: flex; padding: 2rem 1.25rem; gap: 1.5rem; } .login-brand h1 { font-size: 2.5rem; } .login-card { padding: 1.5rem; } .login-description { font-size: 1rem; } }
