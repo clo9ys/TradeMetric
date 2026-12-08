@@ -1,0 +1,8 @@
+# Что не отправляем в контекст сборки образа бэкенда
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+tests/
+.env
