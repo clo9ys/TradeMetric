@@ -6,7 +6,7 @@ let server;
 let filterCurrencies;
 let currencyName;
 before(async () => {
-  server = await createServer({
+  server = await createServer({ optimizeDeps: { noDiscovery: true, include: [] },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     appType: 'custom',
   });

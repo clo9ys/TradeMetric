@@ -18,3 +18,5 @@ __pycache__/
 # фронт
 node_modules/
 dist/
+playwright-report/
+test-results/

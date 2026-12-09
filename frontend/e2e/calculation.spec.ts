@@ -1,0 +1,96 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from '@playwright/test';
+
+const account = process.env.TRADEMETRIC_TEST_ACCOUNT_FILE
+  ? JSON.parse(readFileSync(process.env.TRADEMETRIC_TEST_ACCOUNT_FILE, 'utf8'))
+  : { email: process.env.TRADEMETRIC_TEST_EMAIL, password: process.env.TRADEMETRIC_TEST_PASSWORD };
+
+test('login, new ISINs, real calculation, repeated snapshots and personal history', async ({ page }, testInfo) => {
+  test.skip(!account.email || !account.password, 'Provide a separate test account through environment variables.');
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  await page.getByLabel('Email', { exact: true }).fill(account.email);
+  await page.getByLabel('Пароль', { exact: true }).fill(account.password);
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  const form = page.getByRole('region', { name: 'Новая сессия', exact: true });
+  await expect(form).toBeVisible();
+  const sessionName = `Проверка MOEX ${Date.now()}`;
+  await form.getByLabel('Название сессии', { exact: true }).fill(sessionName);
+  await form.getByLabel('ISIN, строка 1', { exact: true }).fill('RU000A1038V6');
+  await form.getByLabel('Объём, строка 1', { exact: true }).fill('2');
+  await form.getByLabel('ISIN, строка 2', { exact: true }).fill('RU000A10DQA8');
+  await form.getByLabel('Объём, строка 2', { exact: true }).fill('-1');
+  const firstResponse = page.waitForResponse(response => response.url().endsWith('/api/calculations') && response.request().method() === 'POST');
+  await form.getByRole('button', { name: 'Рассчитать', exact: true }).click();
+  const firstHttp = await firstResponse;
+  expect(firstHttp.status()).toBe(200);
+  const first = await firstHttp.json();
+  expect(first.trades).toHaveLength(2);
+  expect(first.trades[1].currency).toBe('CNY');
+  expect(first.trades[1].fx_rate.source).toBe('CBR');
+  await expect(form.getByRole('region', { name: 'Результат по сделкам', exact: true })).toBeVisible();
+  await expect(form.getByText('Расчёт сохранён в истории.', { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('calculation.png'), fullPage: true });
+
+  await form.getByLabel('Объём, строка 1', { exact: true }).fill('3');
+  const repeatResponse = page.waitForResponse(response => response.url().endsWith('/api/calculations') && response.request().method() === 'POST');
+  await form.getByRole('button', { name: 'Рассчитать', exact: true }).click();
+  const repeatHttp = await repeatResponse;
+  expect(repeatHttp.status()).toBe(200);
+  const repeat = await repeatHttp.json();
+  expect(repeat.trades.map((trade: { snapshot_id: string }) => trade.snapshot_id)).toEqual(first.trades.map((trade: { snapshot_id: string }) => trade.snapshot_id));
+  await expect(form.getByText('Расчёт сохранён в истории.', { exact: true })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Расчёты', exact: true }).getByRole('link', { name: 'История', exact: true }).click();
+  await page.getByRole('button', { name: new RegExp(sessionName) }).first().click();
+  const history = page.getByRole('region', { name: 'История сессий', exact: true });
+  await expect(history.getByText('RU000A1038V6', { exact: true })).toBeVisible();
+  await expect(history.getByText('RU000A10DQA8', { exact: true })).toBeVisible();
+  await history.getByRole('button', { name: 'Подробнее о сделке 2: RU000A10DQA8', exact: true }).click();
+  const details = page.getByRole('dialog');
+  await expect(details.getByText('Банк России', { exact: true })).toBeVisible();
+  await expect(details.getByRole('heading', { name: 'Параметры, использованные в расчёте', exact: true })).toBeVisible();
+  await expect(details.getByRole('heading', { name: 'Подстановка использованных значений', exact: true })).toBeVisible();
+  await expect(details.getByText('Часть исходных данных недоступна', { exact: true })).toHaveCount(0);
+  const savedResponse = await page.request.get(`/api/calculations/${repeat.id}`);
+  expect(savedResponse.status()).toBe(200);
+  const savedInputs = (await savedResponse.json()).trades[1];
+  expect(savedInputs.duration_used).toBeTruthy();
+  expect(savedInputs.convexity_used).toBeTruthy();
+  expect(savedInputs.dirty_price_per_bond).toBeTruthy();
+  await expect(details.locator('.detail-substitution')).toContainText(savedInputs.dirty_price_per_bond);
+  await page.screenshot({ path: testInfo.outputPath('details.png'), fullPage: true });
+  await details.getByRole('button', { name: 'О бумаге', exact: true }).click();
+  await expect(details.getByText('Московская биржа · MOEX ISS', { exact: true })).toBeVisible();
+  await details.getByRole('button', { name: 'Закрыть подробности', exact: true }).click();
+  await page.screenshot({ path: testInfo.outputPath('history.png'), fullPage: true });
+  expect(errors).toEqual([]);
+});
+
+test('prefills a floating bond through direct lookup and uses its saved snapshot', async ({ page }) => {
+  test.skip(!account.email || !account.password, 'Provide a separate test account.');
+  await page.goto('/');
+  await page.getByLabel('Email', { exact: true }).fill(account.email);
+  await page.getByLabel('Пароль', { exact: true }).fill(account.password);
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  const form = page.getByRole('region', { name: 'Новая сессия', exact: true });
+  const lookup = page.waitForResponse(response => response.url().endsWith('/api/instruments/RU000A0JV4N8'));
+  await form.getByLabel('ISIN, строка 1', { exact: true }).fill('RU000A0JV4N8');
+  await form.getByLabel('Объём, строка 1', { exact: true }).fill('2');
+  const lookupResponse = await lookup;
+  expect(lookupResponse.status()).toBe(200);
+  const instrument = await lookupResponse.json();
+  expect(instrument.coupon_type).toBe('floating');
+  expect(instrument.currency).toBe('RUB');
+  await expect(form.getByText(instrument.issue_name, { exact: true })).toBeVisible();
+  const calculation = page.waitForResponse(response => response.url().endsWith('/api/calculations') && response.request().method() === 'POST');
+  await form.getByRole('button', { name: 'Рассчитать', exact: true }).click();
+  const response = await calculation;
+  expect(response.status()).toBe(200);
+  const result = await response.json();
+  expect(result.trades[0].fx_rate.source).toBe('RUB');
+  expect(result.trades[0].snapshot_id).toBe(instrument.snapshot_id);
+  const currencies = await page.request.get('/api/currencies');
+  expect(currencies.status()).toBe(200);
+  expect((await currencies.json()).currencies).toEqual(expect.arrayContaining(['RUB', 'CNY', 'USD']));
+});
