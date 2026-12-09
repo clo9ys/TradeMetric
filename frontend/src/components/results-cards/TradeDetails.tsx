@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { CalculationTrade, DemoCalculationResult } from '../../types/session';
-import { calculationTime, money } from '../../utils/numbers';
+import { calculationTime, formatDecimal, money } from '../../utils/numbers';
 import './TradeDetails.css';
 import { instrumentName } from '../../utils/instruments';
 
@@ -27,6 +27,11 @@ export function TradeDetails({ result, trade, index, onClose }: Props) {
   const coupon = trade.coupon_type === 'floating' ? 'Плавающий' : trade.coupon_type === 'fixed' ? 'Фиксированный' : 'Не указан';
   const source = trade.market_data_source ?? result.source;
   const sourceName = { moex: 'Московская биржа · MOEX ISS', csv: 'CSV', demo: 'Учебный снимок', cbonds: 'Cbonds', rudata: 'RuData', mixed: 'Несколько источников' }[source] ?? 'Не указан';
+  const hasInputs = trade.quote_value != null && trade.quote_kind != null
+    && trade.price_type != null && trade.dirty_price_per_bond != null
+    && trade.duration_used != null && trade.convexity_used != null && trade.fx_rate_rub != null;
+  const amount = (value?: string | null, digits = 8) => value == null ? 'Не указан' : formatDecimal(value, digits);
+  const currency = trade.currency || '';
   return <dialog ref={dialog} className="trade-details" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); onClose(); }}
     onClick={event => {
@@ -41,11 +46,31 @@ export function TradeDetails({ result, trade, index, onClose }: Props) {
       <div className="detail-outcome"><span>DV01 сделки</span><strong>{money(trade.dv01_rub, 6)}</strong><p>Изменение стоимости при сдвиге ставки на +1 базисный пункт по используемой методике.</p></div>
       <h3>Данные сохранённого расчёта</h3>
       <dl className="detail-facts"><div><dt>Количество бумаг</dt><dd>{trade.quantity} шт.</dd></div><div><dt>Стоимость позиции</dt><dd>{money(trade.fair_value_rub)}</dd></div><div><dt>Валюта бумаги</dt><dd>{trade.currency || 'Не указана'}</dd></div><div><dt>Валюта результата</dt><dd>RUB</dd></div><div><dt>Купон</dt><dd>{coupon}</dd></div></dl>
+      {hasInputs && <>
+        <h3>Параметры, использованные в расчёте</h3>
+        <dl className="detail-facts">
+          <div><dt>Номинал одной облигации</dt><dd>{amount(trade.nominal_per_bond)} {currency}</dd></div>
+          <div><dt>Котировка</dt><dd>{amount(trade.quote_value)} {trade.quote_kind === 'percent' ? '% от номинала' : currency}</dd></div>
+          <div><dt>Тип цены</dt><dd>{trade.price_type === 'dirty' ? 'Полная, с НКД' : 'Чистая, без НКД'}</dd></div>
+          <div><dt>НКД одной облигации</dt><dd>{amount(trade.accrued_per_bond)} {trade.accrued_per_bond != null ? currency : ''}</dd></div>
+          <div><dt>Дата НКД</dt><dd>{trade.accrued_as_of_date || 'Не указана'}</dd></div>
+          <div><dt>Цена с НКД одной облигации</dt><dd>{amount(trade.dirty_price_per_bond)} {currency}</dd></div>
+          {trade.coupon_frequency != null && <div><dt>Купонных выплат в год</dt><dd>{trade.coupon_frequency}</dd></div>}
+          <div><dt>Использованная дюрация D</dt><dd>{amount(trade.duration_used, 12)} лет</dd></div>
+          <div><dt>Использованная выпуклость C</dt><dd>{amount(trade.convexity_used, 12)} лет²</dd></div>
+          {trade.risk_as_of_date && <div><dt>Дата риск-параметров</dt><dd>{trade.risk_as_of_date}</dd></div>}
+        </dl>
+        {trade.price_type === 'dirty' && <p className="detail-note">НКД уже включён в полную цену и повторно не прибавляется.</p>}
+      </>}
       <h3>Как считается результат</h3>
       <ol className="calculation-steps"><li><strong>Цена с НКД</strong><p>Если котировка дана в процентах, цена равна номиналу × котировка / 100. К чистой цене в валюте бумаги добавляется НКД. В грязную цену НКД уже включён.</p></li><li><strong>Стоимость позиции</strong><p>Количество × цена с НКД × курс к рублю.</p></li><li><strong>Чувствительность к ставке</strong><p className="detail-formula">DV01 = стоимость × (−D × 0,0001 + ½ × C × 0,0001²)</p><p>D — использованная модифицированная дюрация, C — выпуклость.</p></li></ol>
       {trade.coupon_type === 'floating' && <p className="detail-note">Для плавающего купона D = 1 / число купонов в год, C = 0.</p>}
       {trade.fx_rate_rub && <dl className="detail-facts"><div><dt>Курс к рублю за единицу валюты</dt><dd>{trade.fx_rate_rub}</dd></div><div><dt>Источник курса</dt><dd>{trade.fx_source === 'CBR' ? 'Банк России' : trade.fx_source || 'Не указан'}</dd></div><div><dt>Дата действия курса</dt><dd>{trade.fx_effective_date || 'Не указана'}</dd></div></dl>}
-      <div className="detail-unavailable"><h3>Часть исходных данных недоступна</h3><p>Котировка, номинал, НКД, дюрация и выпуклость не включены в это представление сохранённого расчёта. Полная числовая подстановка в формулу пока недоступна.</p></div>
+      {hasInputs ? <div className="detail-substitution">
+        <h3>Подстановка использованных значений</h3>
+        <p className="detail-formula">Стоимость = {trade.quantity} × {trade.dirty_price_per_bond} × {trade.fx_rate_rub} = {trade.fair_value_rub} RUB</p>
+        <p className="detail-formula">DV01 = {trade.fair_value_rub} × (−({trade.duration_used}) × 0,0001 + ½ × {trade.convexity_used} × 0,0001²) = {trade.dv01_rub} RUB</p>
+      </div> : <div className="detail-unavailable"><h3>Подробные параметры не переданы</h3><p>Для этой записи доступен сохранённый результат. Обновите страницу, чтобы загрузить подробности. Недостающие значения не заменяются текущими котировками.</p></div>}
       <p className="detail-footnote">Показаны данные выбранной строки сохранённого расчёта. Текущие рыночные котировки не подменяют исторический результат. Числа округлены только для отображения.</p>
     </section> : <section className="detail-content" aria-label="О бумаге"><h3>Сведения об инструменте</h3><dl className="detail-facts"><div><dt>ISIN</dt><dd>{trade.isin}</dd></div><div><dt>Наименование</dt><dd>{instrumentName(trade.issue_name)}</dd></div><div><dt>Эмитент</dt><dd>{trade.issuer_name || 'Не указан'}</dd></div><div><dt>Валюта</dt><dd>{trade.currency || 'Не указана'}</dd></div><div><dt>Купон</dt><dd>{coupon}</dd></div><div><dt>Источник</dt><dd>{sourceName}</dd></div><div><dt>Дата котировки</dt><dd>{trade.quote_as_of_date || 'Не указана'}</dd></div>{trade.settlement_date && <div><dt>Дата денежных расчётов</dt><dd>{trade.settlement_date}</dd></div>}{trade.board_id && <div><dt>Режим торгов</dt><dd>{trade.board_id}</dd></div>}</dl></section>}
   </dialog>;

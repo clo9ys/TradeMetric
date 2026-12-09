@@ -47,6 +47,19 @@ export interface CalculationTrade {
   fx_rate_rub?: string | null;
   fx_effective_date?: string | null;
   fx_source?: string | null;
+  quote_kind?: 'percent' | 'amount';
+  quote_value?: string;
+  price_type?: 'clean' | 'dirty';
+  nominal_per_bond?: string | null;
+  accrued_per_bond?: string | null;
+  accrued_as_of_date?: string | null;
+  dirty_price_per_bond?: string | null;
+  coupon_frequency?: number | null;
+  duration_used?: string;
+  convexity_used?: string;
+  risk_as_of_date?: string | null;
+  market_fetched_at?: string;
+  fx_fetched_at?: string | null;
 }
 
 export interface TradeRowError {
