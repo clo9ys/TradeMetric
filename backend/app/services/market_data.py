@@ -55,6 +55,8 @@ def snapshot_to_data(snapshot: InstrumentSnapshot) -> NormalizedBondData:
         issuer_name=snapshot.issuer_name,
         quote_as_of_at=snapshot.quote_as_of_at,
         risk_as_of_at=snapshot.risk_as_of_at,
+        settlement_date=snapshot.settlement_date,
+        board_id=snapshot.board_id,
     )
 
 
@@ -83,6 +85,8 @@ def _to_snapshot(data: NormalizedBondData) -> InstrumentSnapshot:
         issuer_name=data.issuer_name,
         quote_as_of_at=data.quote_as_of_at,
         risk_as_of_at=data.risk_as_of_at,
+        settlement_date=data.settlement_date,
+        board_id=data.board_id,
     )
 
 
@@ -105,7 +109,7 @@ class MarketDataService:
         isins: Sequence[str],
         *,
         calculation_date: date,
-        last_trading_date: date,
+        last_trading_date: date | None = None,
     ) -> dict[str, InstrumentSnapshot]:
         """Находит снимки и отдельно сохраняет новые для самостоятельных вызовов"""
         prepared = await self.prepare_snapshots(
@@ -124,12 +128,19 @@ class MarketDataService:
         isins: Sequence[str],
         *,
         calculation_date: date,
-        last_trading_date: date,
+        last_trading_date: date | None = None,
     ) -> PreparedMarketData:
         """Получает уникальные ISIN без записи; новые снимки вернёт вызывающему коду"""
         unique_isins = list(dict.fromkeys(validate_isin(isin) for isin in isins))
         if not unique_isins:
             return PreparedMarketData({}, ())
+        if last_trading_date is None:
+            if not hasattr(self._provider, "list_bonds"):
+                raise IncompleteMarketDataError("Для этого источника требуется дата рынка")
+            dates = {b.quote_as_of_date for b in await self._provider.list_bonds()}
+            if len(dates) != 1:
+                raise IncompleteMarketDataError("CSV содержит несогласованные даты котировок")
+            last_trading_date = dates.pop()
 
         async with self._uow as uow:
             cached = await uow.snapshots.get_fetched_on_date(unique_isins, calculation_date)
