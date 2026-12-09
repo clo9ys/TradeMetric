@@ -48,3 +48,18 @@
 .profile:hover { color: #c2d2ff; }
 .profile:hover .avatar { background-color: #cfddff; }
 @media (prefers-reduced-motion: reduce) { .profile, .profile .avatar { transition: none; } }
+
+.sidebar-account { margin-top: auto; min-width: 0; }
+.sidebar-account .profile { margin-top: 0; }
+.sidebar-account .profile > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-logout { min-height: 2.75rem; margin: .25rem 0 0 3rem; padding: .5rem; border: 0; background: transparent; color: var(--color-surface); font-size: .8125rem; }
+.sidebar-logout:hover { text-decoration: underline; }
+@media (max-width: 760px) { .sidebar-account { position: absolute; top: .875rem; right: 1rem; } .sidebar-account .profile { position: static; } .sidebar-account .profile > span:last-child { display: none; } .sidebar-logout { display: none; } }
+@media (max-width: 760px) {
+  .sidebar { position: relative; padding: 12px 16px; min-height: 68px; gap: 12px; }
+  .main-nav { display: none; }
+  .brand { min-height: 44px; font-size: 18px; gap: 10px; }
+  .sidebar-account { position: static; margin: 0; }
+  .sidebar-account .avatar { width: 44px; height: 44px; }
+  .sidebar-admin-link { order: 3; width: 100%; min-height: 44px; }
+}

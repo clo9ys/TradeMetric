@@ -21,11 +21,32 @@ export interface CalculationResult {
   calculation_id: string;
   title?: string;
   calculated_at?: string;
-  source: 'demo' | 'csv' | 'cbonds' | 'rudata' | 'mixed';
+  market_date?: string | null;
+  source: 'demo' | 'csv' | 'cbonds' | 'rudata' | 'moex' | 'mixed';
   currency: 'RUB';
   total_dv01_rub: string;
   total_fair_value_rub: string;
-  trades: { isin: string; issue_name?: string; issuer_name?: string; currency?: string; coupon_type?: 'fixed' | 'floating'; quantity: number; fair_value_rub: string; dv01_rub: string }[];
+  trades: CalculationTrade[];
+}
+
+export interface CalculationTrade {
+  isin: string;
+  issue_name?: string;
+  issuer_name?: string;
+  currency?: string;
+  coupon_type?: 'fixed' | 'floating';
+  quantity: number;
+  fair_value_rub: string;
+  dv01_rub: string;
+  market_data_source?: CalculationResult['source'];
+  snapshot_id?: string;
+  fx_snapshot_id?: string | null;
+  quote_as_of_date?: string;
+  settlement_date?: string | null;
+  board_id?: string | null;
+  fx_rate_rub?: string | null;
+  fx_effective_date?: string | null;
+  fx_source?: string | null;
 }
 
 export interface TradeRowError {

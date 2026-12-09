@@ -1,51 +1,53 @@
 import { useState } from 'react';
 import { InfoIcon } from '../icons/Icons';
 import type { DemoCalculationResult } from '../../types/session';
+import { calculationTime, compareDecimals, money } from '../../utils/numbers';
+import { instrumentName } from '../../utils/instruments';
+import { TradeDetails } from './TradeDetails';
 import './ResultsCards.css';
 
 const metrics = [
-  { name: 'DV01 (сумма)', description: 'Суммарная чувствительность стоимости к изменению ставки на один базисный пункт.' },
-  { name: 'Стоимость', description: 'Стоимость сделок в базовой валюте.' },
-  { name: 'Количество сделок', description: 'Количество сделок, включённых в расчёт.' },
+  { name: 'DV01 портфеля', description: 'Алгебраическая сумма DV01 всех сделок при сдвиге ставки на +1 базисный пункт.' },
+  { name: 'Стоимость, RUB', description: 'Стоимость позиций в рублях с учётом знака количества. Короткие позиции вычитаются.' },
+  { name: 'Количество сделок', description: 'Число строк расчёта. Повторный ISIN считается отдельной сделкой.' },
 ];
-
-function money(value: string, maximumFractionDigits = 2) {
-  return new Intl.NumberFormat('ru-RU', { maximumFractionDigits }).format(Number(value)) + ' ₽';
-}
-
 type SortKey = 'quantity' | 'fair_value_rub' | 'dv01_rub';
 const sortableColumns: { key: SortKey; label: string }[] = [
-  { key: 'quantity', label: 'Количество позиций' },
-  { key: 'fair_value_rub', label: 'Стоимость, ₽' },
-  { key: 'dv01_rub', label: 'DV01, ₽' },
+  { key: 'quantity', label: 'Бумаг, шт.' }, { key: 'fair_value_rub', label: 'Стоимость, ₽' }, { key: 'dv01_rub', label: 'DV01, ₽' },
 ];
 
 export function ResultsCards({ result }: { result?: DemoCalculationResult | null }) {
   const [sort, setSort] = useState<{ key: SortKey; ascending: boolean } | null>(null);
+  const [details, setDetails] = useState<{ calculationId: string; index: number } | null>(null);
   const trades = (result?.trades ?? []).map((trade, index) => ({ trade, index }));
   if (sort) trades.sort((a, b) => {
-    const difference = Number(a.trade[sort.key]) - Number(b.trade[sort.key]);
+    const difference = compareDecimals(String(a.trade[sort.key]), String(b.trade[sort.key]));
     return (sort.ascending ? difference : -difference) || a.index - b.index;
   });
-  const values = result
-    ? [money(result.total_dv01_rub, 6), money(result.total_fair_value_rub), String(result.trades.length)]
-    : null;
+  const values = result ? [money(result.total_dv01_rub, 6), money(result.total_fair_value_rub), String(result.trades.length)] : null;
+  function openDetails(index: number, trigger: HTMLButtonElement) {
+    if (!result) return;
+    trigger.focus();
+    setDetails({ calculationId: result.calculation_id, index });
+  }
+  const detailTrade = result && details?.calculationId === result.calculation_id ? result.trades[details.index] : null;
   return <>
+    {result && <div className="result-provenance"><span>Результаты в RUB</span>{result.calculated_at && <time dateTime={result.calculated_at}>{calculationTime(result.calculated_at)} МСК</time>}</div>}
     <section className="results-cards" aria-label="Результаты расчёта">
       {metrics.map((metric, index) => <article className="metric-card" key={metric.name}>
-        <h2>{metric.name}<span className="metric-info" tabIndex={0} aria-label={metric.description}><InfoIcon /><span className={`metric-tooltip${index === 2 ? ' metric-tooltip-single-line' : ''}`} role="tooltip">{metric.description}</span></span></h2>
+        <h2><span className="metric-label">{metric.name}</span><span className="metric-info" tabIndex={0} aria-label={metric.description}><InfoIcon /><span className="metric-tooltip" role="tooltip">{metric.description}</span></span></h2>
         <p className={result ? 'metric-value' : 'metric-empty'}>{values?.[index] ?? <><span aria-hidden="true">—</span><span className="sr-only">Расчёт ещё не выполнен</span></>}</p>
       </article>)}
     </section>
     {result && <section className="trade-results" aria-label="Результат по сделкам">
-      <h2>Результат по сделкам</h2>
-      <div className="trade-results-scroll"><table><thead><tr><th scope="col">ISIN</th>{sortableColumns.map(column => <th key={column.key} scope="col" aria-sort={sort?.key === column.key ? (sort.ascending ? 'ascending' : 'descending') : 'none'}>
-          <button type="button" className="results-sort" onClick={() => setSort(previous => previous?.key !== column.key ? { key: column.key, ascending: true } : previous.ascending ? { key: column.key, ascending: false } : null)}>
-            {column.label}<span className="results-sort-arrow" aria-hidden="true">{sort?.key === column.key ? (sort.ascending ? '↑' : '↓') : '↕'}</span>
-          </button>
-        </th>)}</tr></thead><tbody>
-        {trades.map(({ trade, index }) => <tr key={`${trade.isin}-${index}`}><td>{trade.isin}</td><td>{trade.quantity}</td><td>{money(trade.fair_value_rub)}</td><td>{money(trade.dv01_rub, 6)}</td></tr>)}
+      <div className="trade-results-heading"><h2>Результат по сделкам</h2><span>Подробнее — данные и методика каждой строки</span></div>
+      <label className="mobile-results-sort">Сортировка<select aria-label="Сортировка сделок" value={sort ? sort.key + ':' + (sort.ascending ? 'asc' : 'desc') : ''} onChange={event => { if (!event.target.value) setSort(null); else { const [key, direction] = event.target.value.split(':'); setSort({ key: key as SortKey, ascending: direction === 'asc' }); } }}><option value="">Порядок ввода</option>{sortableColumns.flatMap(column => [<option key={column.key + ':asc'} value={column.key + ':asc'}>{column.label} ↑</option>, <option key={column.key + ':desc'} value={column.key + ':desc'}>{column.label} ↓</option>])}</select></label>
+      <div className="trade-results-scroll" role="region" aria-label="Таблица результатов по сделкам" tabIndex={0}><table><caption className="sr-only">Сделки и результаты сохранённого расчёта в рублях</caption><thead><tr><th scope="col">Бумага / ISIN</th><th scope="col">Валюта</th>{sortableColumns.map(column => <th key={column.key} scope="col" aria-sort={sort?.key === column.key ? (sort.ascending ? 'ascending' : 'descending') : 'none'}>
+        <button type="button" className="results-sort" onClick={() => setSort(previous => previous?.key !== column.key ? { key: column.key, ascending: true } : previous.ascending ? { key: column.key, ascending: false } : null)}>{column.label}<span className="results-sort-arrow" aria-hidden="true">{sort?.key === column.key ? (sort.ascending ? '↑' : '↓') : '↕'}</span></button>
+      </th>)}<th scope="col"><span className="sr-only">Подробности</span></th></tr></thead><tbody>
+        {trades.map(({ trade, index }) => <tr key={result.calculation_id + '-' + index}><td><button type="button" className="result-isin result-isin-button" aria-label={'Открыть расчёт по ISIN ' + trade.isin + ', сделка ' + (index + 1)} onClick={event => openDetails(index, event.currentTarget)}>{trade.isin}</button><span className="result-issue">{instrumentName(trade.issue_name)}</span>{trade.issuer_name && <span className="result-issuer">{trade.issuer_name}</span>}</td><td data-label="Валюта">{trade.currency || '—'}</td><td data-label="Бумаг, шт.">{trade.quantity}<span className="position-direction">{trade.quantity < 0 ? 'Короткая' : 'Длинная'}</span></td><td data-label="Стоимость">{money(trade.fair_value_rub)}</td><td data-label="DV01">{money(trade.dv01_rub, 6)}</td><td><button type="button" className="trade-details-button" aria-label={'Подробнее о сделке ' + (index + 1) + ': ' + trade.isin} onClick={event => openDetails(index, event.currentTarget)}>Подробнее</button></td></tr>)}
       </tbody></table></div>
     </section>}
+    {result && detailTrade && details && <TradeDetails key={result.calculation_id + '-' + details.index} result={result} trade={detailTrade} index={details.index} onClose={() => setDetails(null)} />}
   </>;
 }

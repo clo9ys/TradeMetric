@@ -8,7 +8,7 @@ import { NewSessionPage } from '../pages/new-session/NewSessionPage';
 import { HistoryPage } from '../pages/history/HistoryPage';
 import { AdminPage } from '../pages/admin/AdminPage';
 import { DEFAULT_SESSION_NAME, normalizeSessionName, readSessionNames, writeSessionNames } from '../utils/sessionNames';
-import type { Currency, CalculationResult, Page } from '../types/session';
+import type { CalculationResult, Page } from '../types/session';
 
 function currentPage(): Page {
   if (location.hash === '#adm_new') return 'adm_new';
@@ -23,13 +23,13 @@ export function App() {
   // undefined — ещё проверяем сессию, null — нужно войти
   const [user, setUser] = useState<CurrentUser | null | undefined>(undefined);
   const [page, setPage] = useState<Page>(currentPage);
-  const [currency, setCurrency] = useState<Currency>('RUB');
 
   const [calculations, setCalculations] = useState<CalculationResult[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState('');
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
+  const [historySelectionRevision, setHistorySelectionRevision] = useState(0);
   const isAdmin = user?.role === 'admin';
   const adminMode = isAdmin;
   // экран входа и чужой раздел «Управление» после входа ведут к расчётам
@@ -112,10 +112,10 @@ export function App() {
   return <>
     {visiblePage === 'admin' && <main className="admin-workspace"><header className="admin-workspace-header"><a className="admin-back" href="#adm_new">Вернуться к расчётам</a><span>Администрирование</span></header><AdminPage currentUserId={user.id} onOwnPasswordChanged={() => { setUser(null); location.hash = '#login'; }} /></main>}
     <div hidden={visiblePage === 'admin'}>
-      <WorkspaceLayout adminMode={adminMode} page={workspacePage} currency={currency} onCurrencyChange={setCurrency} calculations={namedCalculations} selectedHistoryId={selectedHistoryId} onHistorySelect={setSelectedHistoryId} historyLoading={historyLoading} historyError={historyError}>
+      <WorkspaceLayout adminMode={adminMode} page={workspacePage} accountEmail={user.email} onLogout={handleLogout} calculations={namedCalculations} selectedHistoryId={selectedHistoryId} onHistorySelect={id => { setSelectedHistoryId(id); setHistorySelectionRevision(value => value + 1); }} historyLoading={historyLoading} historyError={historyError}>
         {nameStorageError && <p className="status-error" role="alert">{nameStorageError}</p>}
         <div hidden={workspacePage !== 'new'}><NewSessionPage onCalculated={(id, name) => { saveSessionName(id, name); setHistoryRevision(value => value + 1); }} /></div>
-        <div hidden={workspacePage !== 'history'}><HistoryPage calculations={namedCalculations} selectedId={selectedHistoryId} onSelect={setSelectedHistoryId} loading={historyLoading} error={historyError} onRename={saveSessionName} onRetry={() => setHistoryRevision(value => value + 1)} /></div>
+        <div hidden={workspacePage !== 'history'}><HistoryPage selectionRevision={historySelectionRevision} calculations={namedCalculations} selectedId={selectedHistoryId} onSelect={setSelectedHistoryId} loading={historyLoading} error={historyError} onRename={saveSessionName} onRetry={() => setHistoryRevision(value => value + 1)} /></div>
       </WorkspaceLayout>
     </div>
   </>;
