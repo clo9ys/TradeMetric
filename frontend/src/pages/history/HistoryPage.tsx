@@ -6,12 +6,12 @@ import { ResultsCards } from '../../components/results-cards/ResultsCards';
 import { DEFAULT_SESSION_NAME } from '../../utils/sessionNames';
 import { filterHistory } from '../../utils/history';
 import { calculationTime, money } from '../../utils/numbers';
-import type { DemoCalculationResult } from '../../types/session';
+import type { CalculationResult } from '../../types/session';
 import './HistoryPage.css';
 
 interface Props {
   selectionRevision?: number;
-  calculations: DemoCalculationResult[]; selectedId: string | null; onSelect: (id: string) => void;
+  calculations: CalculationResult[]; selectedId: string | null; onSelect: (id: string) => void;
   loading: boolean; error: string; onRetry: () => void; onRename: (id: string, name: string) => void;
 }
 export function HistoryPage({ calculations, selectedId, onSelect, loading, error, onRename, onRetry, selectionRevision = 0 }: Props) {

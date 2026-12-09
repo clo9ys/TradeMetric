@@ -19,7 +19,7 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: (user: CurrentUser) => v
     setErrors(next); setMessage('');
     if (next.login || next.password) { (next.login ? login : password).focus(); return; }
     setBusy(true);
-    try { const user = await authenticate(email.toLowerCase(), password.value); form.reset(); onLoggedIn(user); }
+    try { const user = await authenticate(email, password.value); form.reset(); onLoggedIn(user); }
     catch (error) { setMessage(error instanceof TypeError || (error instanceof DOMException) ? 'Сервис входа недоступен. Проверьте соединение и попробуйте ещё раз.' : error instanceof Error ? error.message : 'Не удалось войти.'); }
     finally { setBusy(false); }
   }

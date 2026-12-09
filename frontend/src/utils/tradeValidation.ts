@@ -1,4 +1,4 @@
-import type { DemoInstrument, TradeRow, TradeRowError } from '../types/session';
+import type { TradeRow, TradeRowError } from '../types/session';
 
 export function validISIN(isin: string): boolean {
   if (!/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin)) return false;
@@ -10,11 +10,10 @@ export function validISIN(isin: string): boolean {
   return sum % 10 === 0;
 }
 
-export function validateTrade(row: TradeRow, instruments?: Record<string, DemoInstrument>): TradeRowError {
+export function validateTrade(row: TradeRow): TradeRowError {
   if (!row.isin && !row.quantity) return {};
   const errors: TradeRowError = {};
   if (!validISIN(row.isin)) errors.isin = 'Проверьте ISIN: нужны 12 символов и верная контрольная цифра.';
-  else if (instruments && !instruments[row.isin]) errors.isin = 'Инструмент не найден в доступном списке. Проверьте ISIN или загрузите пример.';
   if (!/^-?\d+$/.test(row.quantity) || Number(row.quantity) === 0 || !Number.isSafeInteger(Number(row.quantity))) errors.quantity = 'Укажите ненулевое целое количество бумаг в допустимом диапазоне.';
   return errors;
 }

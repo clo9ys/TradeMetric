@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { InfoIcon } from '../icons/Icons';
-import type { DemoCalculationResult } from '../../types/session';
+import type { CalculationResult } from '../../types/session';
 import { calculationTime, compareDecimals, money } from '../../utils/numbers';
 import { instrumentName } from '../../utils/instruments';
 import { TradeDetails } from './TradeDetails';
@@ -16,7 +16,7 @@ const sortableColumns: { key: SortKey; label: string }[] = [
   { key: 'quantity', label: 'Бумаг, шт.' }, { key: 'fair_value_rub', label: 'Стоимость, ₽' }, { key: 'dv01_rub', label: 'DV01, ₽' },
 ];
 
-export function ResultsCards({ result }: { result?: DemoCalculationResult | null }) {
+export function ResultsCards({ result }: { result?: CalculationResult | null }) {
   const [sort, setSort] = useState<{ key: SortKey; ascending: boolean } | null>(null);
   const [details, setDetails] = useState<{ calculationId: string; index: number } | null>(null);
   const trades = (result?.trades ?? []).map((trade, index) => ({ trade, index }));

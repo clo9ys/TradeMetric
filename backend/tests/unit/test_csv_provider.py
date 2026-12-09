@@ -1,5 +1,7 @@
 import csv
-from datetime import UTC, datetime
+import hashlib
+import json
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -18,7 +20,7 @@ from app.providers.factory import build_bond_provider
 from app.services.market_data import MarketDataService
 from tests.unit.test_market_data_service import FakeSnapshotRepository, FakeUnitOfWork
 
-SAMPLE = Path(__file__).resolve().parents[2] / "data/bonds_demo.csv"
+SAMPLE = Path(__file__).resolve().parents[1] / "fixtures/csv_bonds.csv"
 NOW = datetime(2026, 11, 19, 12, tzinfo=UTC)
 DAY = NOW.date()
 ISIN = "RUDEMO000016"
@@ -157,6 +159,8 @@ def test_config_selects_source_and_resolves_path_from_repository():
         postgres_password="test",
         postgres_db="test",
         bond_data_source="csv",
+        csv_data_mode="demo",
+        csv_bonds_path=SAMPLE,
     )
     provider, source = build_bond_provider(settings)
     assert source is MarketDataSource.DEMO
@@ -194,3 +198,49 @@ async def test_missing_second_isin_does_not_save_first_snapshot():
         )
     assert repo.added == []
     assert uow.commits == 0
+
+
+def write_manifest_csv(tmp_path, **changes):
+    """Синтетический документ для проверки контракта манифеста, не рыночная выгрузка."""
+    path = tmp_path / "synthetic.csv"
+    path.write_bytes(SAMPLE.read_bytes())
+    metadata = {
+        "source": "MOEX ISS",
+        "downloaded_at": NOW.isoformat(),
+        "market_trade_date": DAY.isoformat(),
+        "count": 3,
+        "csv_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+    path.with_suffix(".meta.json").write_text(
+        json.dumps(metadata | changes), encoding="utf-8"
+    )
+    return path
+
+
+async def test_manifest_preserves_market_dates_and_rejects_next_day(tmp_path):
+    path = write_manifest_csv(tmp_path)
+    bonds = await CsvBondDataProvider(
+        path, source=MarketDataSource.CSV, require_manifest=True, clock=lambda: NOW
+    ).list_bonds()
+    assert len(bonds) == 3
+    assert all(bond.quote_as_of_date == DAY for bond in bonds)
+    with pytest.raises(StaleMarketDataError, match="не сегодня"):
+        await CsvBondDataProvider(
+            path, require_manifest=True, clock=lambda: NOW + timedelta(days=1)
+        ).list_bonds()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"source": "unknown"},
+        {"csv_sha256": "wrong"},
+        {"count": 99},
+        {"market_trade_date": "2000-01-01"},
+        {"downloaded_at": "2099-01-01T10:00:00+00:00"},
+    ],
+)
+async def test_inconsistent_manifest_is_rejected(tmp_path, changes):
+    path = write_manifest_csv(tmp_path, **changes)
+    with pytest.raises(IncompleteMarketDataError):
+        await CsvBondDataProvider(path, require_manifest=True, clock=lambda: NOW).list_bonds()

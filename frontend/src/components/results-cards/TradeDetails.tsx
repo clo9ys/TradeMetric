@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { CalculationTrade, DemoCalculationResult } from '../../types/session';
+import type { CalculationTrade, CalculationResult } from '../../types/session';
 import { calculationTime, formatDecimal, money } from '../../utils/numbers';
 import './TradeDetails.css';
 import { instrumentName } from '../../utils/instruments';
 
-interface Props { result: DemoCalculationResult; trade: CalculationTrade; index: number; onClose: () => void }
+interface Props { result: CalculationResult; trade: CalculationTrade; index: number; onClose: () => void }
 
 export function TradeDetails({ result, trade, index, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);

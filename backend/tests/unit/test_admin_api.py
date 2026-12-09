@@ -67,7 +67,6 @@ def make_client(monkeypatch, service):
         "POSTGRES_USER": "test",
         "POSTGRES_PASSWORD": "test",
         "POSTGRES_DB": "test",
-        "DEMO_MODE": "false",
     }.items():
         monkeypatch.setenv(name, value)
     get_settings.cache_clear()

@@ -74,7 +74,3 @@ export function createEmptyTrade(): TradeRow {
 export function createEmptyTrades(): TradeRow[] {
   return Array.from({ length: 5 }, createEmptyTrade);
 }
-
-// Имена исходного frontend оставлены совместимыми с API-моделями.
-export type DemoInstrument = BondInstrument;
-export type DemoCalculationResult = CalculationResult;

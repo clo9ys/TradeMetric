@@ -140,8 +140,8 @@ class CsvBondDataProvider:
             moscow = timezone(timedelta(hours=3))
             if downloaded_at.astimezone(moscow).date() != fetched_at.astimezone(moscow).date():
                 raise StaleMarketDataError(
-                    "Рыночный CSV загружен не сегодня. Обновите данные: "
-                    "python -m scripts.refresh_bonds_csv"
+                    "Рыночный CSV загружен не сегодня. Подготовьте свежую выгрузку "
+                    "и её метаданные либо используйте BOND_DATA_SOURCE=moex"
                 )
             if metadata["csv_sha256"] != hashlib.sha256(content).hexdigest():
                 raise ValueError("Контрольная сумма CSV не совпадает")

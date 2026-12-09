@@ -47,10 +47,6 @@ def create_app() -> FastAPI:
     app.include_router(calculations.router)
     app.include_router(instruments.router)
     app.include_router(currencies.router)
-    if get_settings().demo_mode:
-        from app.api.routes import demo
-
-        app.include_router(demo.router)
     return app
 
 

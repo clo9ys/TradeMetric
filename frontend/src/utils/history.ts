@@ -1,7 +1,7 @@
 import { instrumentName } from './instruments';
-import type { DemoCalculationResult } from '../types/session';
+import type { CalculationResult } from '../types/session';
 
-export function filterHistory(items: DemoCalculationResult[], query: string, from: string, to: string) {
+export function filterHistory(items: CalculationResult[], query: string, from: string, to: string) {
   const search = query.trim().toLocaleLowerCase('ru');
   return items.filter(item => {
     if (search && ![item.title ?? '', ...item.trades.flatMap(trade => [trade.isin, instrumentName(trade.issue_name), trade.issuer_name ?? ''])].some(value => value.toLocaleLowerCase('ru').includes(search))) return false;

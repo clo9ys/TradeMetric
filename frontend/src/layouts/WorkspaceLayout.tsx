@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react';
 import { Sidebar } from '../components/sidebar/Sidebar';
 import { WorkspaceHeader } from '../components/workspace-header/WorkspaceHeader';
-import type { DemoCalculationResult, Page } from '../types/session';
+import type { CalculationResult, Page } from '../types/session';
 import './WorkspaceLayout.css';
 
 interface Props { adminMode?: boolean; children: ReactNode; page: Page;
   accountEmail?: string; onLogout?: () => void; signingOut?: boolean;
-  calculations: DemoCalculationResult[]; selectedHistoryId: string | null;
+  calculations: CalculationResult[]; selectedHistoryId: string | null;
   onHistorySelect: (id: string) => void; historyLoading: boolean; historyError: string;
 }
 export function WorkspaceLayout({ adminMode = false, children, calculations, selectedHistoryId, onHistorySelect, historyLoading, historyError, accountEmail, onLogout, signingOut, ...headerProps }: Props) {

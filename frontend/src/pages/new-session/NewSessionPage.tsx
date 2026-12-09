@@ -9,7 +9,7 @@ import { SESSION_NAME_LIMIT } from '../../utils/sessionNames';
 import '../../components/session-name/SessionNameEditor.css';
 import { SessionPanel } from '../../components/session-panel/SessionPanel';
 import { createEmptyTrade, createEmptyTrades } from '../../types/session';
-import type { DemoCalculationResult, DemoInstrument, TradeRow, TradeRowError } from '../../types/session';
+import type { CalculationResult, BondInstrument, TradeRow, TradeRowError } from '../../types/session';
 
 function initialTradeCount() {
   return typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches ? 1 : 5;
@@ -30,8 +30,8 @@ export function NewSessionPage({ onCalculated }: { onCalculated: (id: string, na
   const [draftSaved, setDraftSaved] = useState(false);
   const [draftStorageError, setDraftStorageError] = useState(false);
   const [message, setMessage] = useState('');
-  const [result, setResult] = useState<DemoCalculationResult | null>(null);
-  const [instruments, setInstruments] = useState<Record<string, DemoInstrument>>({});
+  const [result, setResult] = useState<CalculationResult | null>(null);
+  const [instruments, setInstruments] = useState<Record<string, BondInstrument>>({});
   const [lookupErrors, setLookupErrors] = useState<Record<string, string>>({});
   const pendingLookups = useRef(new Set<string>());
   const instrumentKey = rows.map(row => row.isin).join(',');
@@ -110,7 +110,7 @@ export function NewSessionPage({ onCalculated }: { onCalculated: (id: string, na
       for (const isin of new Set(instrumentKey.split(','))) {
         if (!/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin) || instruments[isin] || pendingLookups.current.has(isin)) continue;
         pendingLookups.current.add(isin);
-        apiRequest<DemoInstrument>(`/api/instruments/${encodeURIComponent(isin)}`, { signal: controller.signal })
+        apiRequest<BondInstrument>(`/api/instruments/${encodeURIComponent(isin)}`, { signal: controller.signal })
           .then(data => {
             if (controller.signal.aborted) return;
             setInstruments(previous => ({ ...previous, [isin]: data }));

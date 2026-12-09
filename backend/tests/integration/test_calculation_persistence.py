@@ -340,7 +340,7 @@ async def csv_fx_service(database, tmp_path):
     from app.providers.csv import CsvBondDataProvider
     from tests.unit.test_cbr import DAILY_XML
 
-    sample = Path(__file__).resolve().parents[2] / "data/bonds_demo.csv"
+    sample = Path(__file__).resolve().parents[1] / "fixtures/csv_bonds.csv"
     with sample.open(encoding="utf-8-sig", newline="") as file:
         reader = csv.DictReader(file)
         columns = reader.fieldnames
@@ -470,57 +470,6 @@ async def test_model_metadata_matches_migrated_schema(database):
     assert differences == []
 
 
-async def test_demo_script_reads_csv_and_saves_complete_calculation(database, monkeypatch, capsys):
-    from types import SimpleNamespace
-
-    from app.config import Settings
-    from app.providers.csv import CsvBondDataProvider
-    from scripts import demo_calculation as demo
-
-    now = datetime(2026, 11, 19, 12, tzinfo=UTC)
-    factory = async_sessionmaker(
-        bind=database, expire_on_commit=False, join_transaction_mode="create_savepoint"
-    )
-
-    async def ping():
-        return True
-
-    async def dispose():
-        pass
-
-    monkeypatch.setattr(
-        demo,
-        "DatabaseManager",
-        lambda _: SimpleNamespace(
-            session_factory=factory,
-            ping=ping,
-            dispose=dispose,
-        ),
-    )
-    settings = Settings(
-        _env_file=None, postgres_user="test", postgres_password="test", postgres_db="test"
-    )
-    monkeypatch.setattr(demo, "get_settings", lambda: settings)
-    monkeypatch.setattr(
-        demo,
-        "build_bond_provider",
-        lambda settings: (
-            CsvBondDataProvider(settings.resolved_csv_path, clock=lambda: now),
-            MarketDataSource.DEMO,
-        ),
-    )
-    original_service = demo.CalculationService
-    monkeypatch.setattr(
-        demo, "CalculationService", lambda *args: original_service(*args, clock=lambda: now)
-    )
-    await demo.run_demo(date(2026, 11, 19))
-    output = capsys.readouterr().out
-    assert "TOTAL DV01 RUB: -3.449108320000" in output
-    assert "market dates were NOT changed" in output
-    assert await database.scalar(text("SELECT count(*) FROM calculation_trades")) == 3
-    assert await database.scalar(text("SELECT count(*) FROM fx_rate_snapshots")) == 1
-
-
 async def test_regular_csv_site_login_calculation_and_private_history(database, monkeypatch):
     from types import SimpleNamespace
 
@@ -532,12 +481,11 @@ async def test_regular_csv_site_login_calculation_and_private_history(database, 
     from app.providers.csv import CsvBondDataProvider
     from app.security import hash_password
 
-    monkeypatch.setenv("DEMO_MODE", "false")
     monkeypatch.setenv("BOND_DATA_SOURCE", "csv")
     monkeypatch.setenv("CSV_DATA_MODE", "demo")
     monkeypatch.setenv("CSV_REQUIRE_MANIFEST", "false")
     monkeypatch.setenv(
-        "CSV_BONDS_PATH", str(Path(__file__).resolve().parents[2] / "data/bonds_demo.csv")
+        "CSV_BONDS_PATH", str(Path(__file__).resolve().parents[1] / "fixtures/csv_bonds.csv")
     )
     get_settings.cache_clear()
     factory = async_sessionmaker(
@@ -608,20 +556,28 @@ async def test_regular_csv_site_login_calculation_and_private_history(database, 
         get_settings.cache_clear()
 
 
-async def test_all_real_market_isins_use_fixed_risks_and_cny_fx_atomically(database):
-    import json
+async def test_csv_fixed_and_floating_use_cny_fx_atomically(database, tmp_path):
+    import csv
 
     import httpx
 
     from app.providers.cbr import CBRRateAdapter
     from app.providers.csv import CsvBondDataProvider
 
-    path = Path(__file__).resolve().parents[1] / "fixtures/bonds_market_2026_11_19.csv"
-    metadata = json.loads(path.with_suffix(".meta.json").read_text(encoding="utf-8"))
-    downloaded_at = datetime.fromisoformat(metadata["downloaded_at"])
-    provider = CsvBondDataProvider(
-        path, source=MarketDataSource.CSV, clock=lambda: downloaded_at, require_manifest=True
-    )
+    sample = Path(__file__).resolve().parents[1] / "fixtures/csv_bonds.csv"
+    with sample.open(encoding="utf-8", newline="") as file:
+        reader = csv.DictReader(file)
+        columns = reader.fieldnames
+        rows = list(reader)
+    for row in rows:
+        row["currency"] = "CNY" if row["coupon_type"] == "fixed" else "RUB"
+    path = tmp_path / "synthetic.csv"
+    with path.open("w", encoding="utf-8", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(rows)
+    now = datetime(2026, 11, 19, 12, tzinfo=UTC)
+    provider = CsvBondDataProvider(path, source=MarketDataSource.CSV, clock=lambda: now)
     bonds = await provider.list_bonds()
     factory = async_sessionmaker(
         bind=database, expire_on_commit=False, join_transaction_mode="create_savepoint"
@@ -632,35 +588,32 @@ async def test_all_real_market_isins_use_fixed_risks_and_cny_fx_atomically(datab
     def respond(request):
         assert saving_uow._session is None
         requests.append(request)
-        day = downloaded_at.strftime("%d.%m.%Y")
         xml = (
-            f'<ValCurs Date="{day}"><Valute><CharCode>CNY</CharCode>'
+            '<ValCurs Date="19.11.2026"><Valute><CharCode>CNY</CharCode>'
             "<Nominal>10</Nominal><Value>110,0000</Value></Valute></ValCurs>"
         )
         return httpx.Response(200, content=xml.encode())
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    service = CalculationService(
-        saving_uow,
-        MarketDataService(UnitOfWork(factory), provider, source=MarketDataSource.CSV),
-        CBRRateAdapter(client=client, clock=lambda: downloaded_at),
-        clock=lambda: downloaded_at,
-    )
-    user_id = (
-        await database.execute(
-            text(
-                "INSERT INTO users (email, password_hash) "
-                "VALUES ('market100@example.com', 'test') RETURNING id"
-            )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        service = CalculationService(
+            saving_uow,
+            MarketDataService(UnitOfWork(factory), provider, source=MarketDataSource.CSV),
+            CBRRateAdapter(client=client, clock=lambda: now),
+            clock=lambda: now,
         )
-    ).scalar_one()
-    result = await service.calculate(
-        user_id,
-        [TradeRequest(uuid.uuid4(), bond.isin, 1 if i % 2 else -1) for i, bond in enumerate(bonds)],
-        last_trading_date=date.fromisoformat(metadata["market_trade_date"]),
-    )
-    await client.aclose()
-    assert len(result.trades) == 103
+        user_id = (
+            await database.execute(
+                text("INSERT INTO users (email, password_hash) "
+                     "VALUES ('csv-fixed@example.test', 'test') RETURNING id")
+            )
+        ).scalar_one()
+        result = await service.calculate(
+            user_id,
+            [TradeRequest(uuid.uuid4(), bond.isin, 1 if i % 2 else -1)
+             for i, bond in enumerate(bonds)],
+            last_trading_date=now.date(),
+        )
+    assert len(result.trades) == 3
     assert len(requests) == 1
     by_isin = {bond.isin: bond for bond in bonds}
     for trade in result.trades:
@@ -670,21 +623,18 @@ async def test_all_real_market_isins_use_fixed_risks_and_cny_fx_atomically(datab
             assert trade.fx_rate.rub_per_unit == 11
             assert trade.metrics.duration_used == bond.modified_duration
             assert trade.metrics.convexity_used == bond.convexity
-            assert trade.metrics.current_fair_value_rub == trade.quantity * bond.quote_value * 11
+            expected_price = bond.quote_value
+            if bond.quote_kind is QuoteKind.PERCENT:
+                expected_price = expected_price * bond.nominal_per_bond / 100
+            if bond.price_type is PriceType.CLEAN:
+                expected_price += bond.accrued_per_bond
+            assert trade.metrics.current_fair_value_rub == trade.quantity * expected_price * 11
     assert result.total_dv01_rub == sum((row.metrics.dv01_rub for row in result.trades), Decimal(0))
-    assert (
-        await database.scalar(text("SELECT count(*) FROM instrument_snapshots WHERE source='csv'"))
-        == 103
-    )
-    assert await database.scalar(text("SELECT count(*) FROM calculation_trades")) == 103
-    assert (
-        await database.scalar(text("SELECT count(*) FROM fx_rate_snapshots WHERE currency='RUB'"))
-        == 1
-    )
-
-    assert (
-        await database.scalar(
-            text("SELECT count(*) FROM fx_rate_snapshots WHERE currency='CNY' AND source='CBR'")
-        )
-        == 1
-    )
+    assert await database.scalar(text("SELECT count(*) FROM instrument_snapshots")) == 3
+    assert await database.scalar(text("SELECT count(*) FROM calculation_trades")) == 3
+    assert await database.scalar(
+        text("SELECT count(*) FROM fx_rate_snapshots WHERE currency='RUB'")
+    ) == 1
+    assert await database.scalar(
+        text("SELECT count(*) FROM fx_rate_snapshots WHERE currency='CNY' AND source='CBR'")
+    ) == 1

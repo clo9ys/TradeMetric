@@ -1,5 +1,5 @@
 import { TrashIcon } from '../icons/Icons';
-import type { DemoInstrument, TradeRow, TradeRowError } from '../../types/session';
+import type { BondInstrument, TradeRow, TradeRowError } from '../../types/session';
 import './TradeTable.css';
 import { instrumentName } from '../../utils/instruments';
 
@@ -8,7 +8,7 @@ interface Props {
   readOnly?: boolean;
   onChange?: (id: string, field: 'isin' | 'quantity', value: string) => void;
   onRemove?: (id: string) => void;
-  instruments?: Record<string, DemoInstrument>;
+  instruments?: Record<string, BondInstrument>;
   errors?: Record<string, TradeRowError>;
   onFieldBlur?: (id: string, field: 'isin' | 'quantity') => void;
 }

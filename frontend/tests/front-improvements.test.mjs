@@ -10,7 +10,7 @@ before(async () => {
   [numbers, drafts, validation, history, auth, { ResultsCards }, { TradeDetails }] = await Promise.all([
     server.ssrLoadModule('/src/utils/numbers.ts'), server.ssrLoadModule('/src/utils/sessionDraft.ts'),
     server.ssrLoadModule('/src/utils/tradeValidation.ts'), server.ssrLoadModule('/src/utils/history.ts'),
-    server.ssrLoadModule('/src/utils/auth.ts'), server.ssrLoadModule('/src/components/results-cards/ResultsCards.tsx'),
+    server.ssrLoadModule('/src/api/auth.ts'), server.ssrLoadModule('/src/components/results-cards/ResultsCards.tsx'),
     server.ssrLoadModule('/src/components/results-cards/TradeDetails.tsx'),
   ]);
   [dates, instruments, { NewSessionPage }, { HistoryPage }, { LoginPage }, { AdminPage }] = await Promise.all([
@@ -50,8 +50,8 @@ test('validates the ISIN checksum, short quantities, zero and unsafe integers', 
   assert.ok(validation.validateTrade({ isin: trade.isin, quantity: '9007199254740993' }, { [trade.isin]: trade }).quantity);
   assert.deepEqual(validation.validateTrade({ isin: '', quantity: '' }, {}), {});
 });
-test('distinguishes unsupported instruments from malformed ISINs', () => {
-  assert.match(validation.validateTrade({ isin: trade.isin, quantity: '1' }, {}).isin, /доступном списке/);
+test('accepts an ISIN for direct lookup and rejects a malformed checksum', () => {
+  assert.deepEqual(validation.validateTrade({ isin: trade.isin, quantity: '1' }), {});
   assert.match(validation.validateTrade({ isin: 'RUDEMO000017', quantity: '1' }, {}).isin, /контрольная/);
 });
 test('round trips the draft and regenerates row identities', () => {
@@ -80,33 +80,50 @@ test('filters history by name, ISIN, issuer and inclusive Moscow dates', () => {
   assert.equal(history.filterHistory([result], 'нет совпадений', '', '').length, 0);
   assert.equal(history.filterHistory([{ ...result, calculated_at: undefined }], '', '2026-12-08', '').length, 0);
 });
-test('login uses the backend email contract and same origin cookie, without altering password', async () => {
-  const session = { user: { id: 'test-user', email: 'user@example.test' }, csrf_token: 'csrf-test' };
-  const received = await auth.loginSession(' User@Example.Test ', ' Test-pass ', async (url, options) => {
+async function withFetch(fetcher, run) {
+  const original = globalThis.fetch;
+  globalThis.fetch = fetcher;
+  try { return await run(); } finally { globalThis.fetch = original; }
+}
+
+test('login uses the real API client and normalizes email without altering password', async () => {
+  const session = { user: { id: 'test-user', email: 'user@example.test', role: 'user' }, csrf_token: 'csrf-test' };
+  await withFetch(async (url, options) => {
     assert.equal(url, '/api/auth/login');
     assert.equal(options.credentials, 'same-origin');
     assert.deepEqual(JSON.parse(options.body), { email: 'user@example.test', password: ' Test-pass ' });
     return new Response(JSON.stringify(session), { status: 200 });
+  }, async () => assert.deepEqual(await auth.login(' User@Example.Test ', ' Test-pass '), session.user));
+});
+
+test('real session restore handles 401 and rejects malformed server data', async () => {
+  await withFetch(async () => new Response(null, { status: 401 }), async () => {
+    assert.equal(await auth.fetchCurrentUser(), null);
+    await assert.rejects(auth.login('a@b.test', 'wrong'), { status: 401 });
   });
-  assert.deepEqual(received, session);
+  await withFetch(async () => new Response('{}', { status: 200 }), async () => {
+    await assert.rejects(auth.fetchCurrentUser(), /неполные/);
+  });
+  await withFetch(async () => new Response(null, { status: 503 }), async () => {
+    await assert.rejects(auth.login('a@b.test', 'test'), { status: 503 });
+  });
 });
-test('restore treats 401 as signed out and rejects malformed sessions', async () => {
-  assert.equal(await auth.restoreSession(async () => new Response(null, { status: 401 })), null);
-  await assert.rejects(auth.restoreSession(async () => new Response('{}', { status: 200 })), /неполные/);
-  await assert.rejects(auth.loginSession('a@b.test', 'wrong', async () => new Response(null, { status: 401 })), /Неверный email/);
-  await assert.rejects(auth.loginSession('a@b.test', 'test', async () => new Response(null, { status: 503 })), /недоступен/);
-});
-test('logout sends CSRF, supports expired sessions and reports rejected logout', async () => {
-  const session = { user: { id: 'test', email: 'user@example.test' }, csrf_token: 'csrf-test' };
-  await auth.logoutSession(session, async (url, options) => {
+
+test('real logout sends CSRF, accepts an expired session and reports rejection', async () => {
+  const session = { user: { id: 'test', email: 'user@example.test', role: 'user' }, csrf_token: 'csrf-test' };
+  await withFetch(async () => new Response(JSON.stringify(session), { status: 200 }), () => auth.fetchCurrentUser());
+  await withFetch(async (url, options) => {
     assert.equal(url, '/api/auth/logout');
-    assert.equal(options.headers['X-CSRF-Token'], 'csrf-test');
+    assert.equal(options.headers['X-CSRF-Token'], session.csrf_token);
     assert.equal(options.credentials, 'same-origin');
     return new Response(null, { status: 204 });
+  }, () => auth.logout());
+  await withFetch(async () => new Response(null, { status: 401 }), () => auth.logout());
+  await withFetch(async () => new Response(null, { status: 403 }), async () => {
+    await assert.rejects(auth.logout(), { status: 403 });
   });
-  await auth.logoutSession(session, async () => new Response(null, { status: 401 }));
-  await assert.rejects(auth.logoutSession(session, async () => new Response(null, { status: 403 })), /подтвердить выход/);
 });
+
 test('results preserve repeated ISIN rows and identify details by original line', () => {
   const html = renderToStaticMarkup(createElement(ResultsCards, { result: { ...result, trades: [trade, { ...trade, quantity: -5, fair_value_rub: '-5124', dv01_rub: '2.15158041' }] } }));
   assert.ok(html.includes('Подробнее о сделке 1: ' + trade.isin));

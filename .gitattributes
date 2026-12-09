@@ -1,4 +1,3 @@
 
-# Preserve snapshot bytes for its SHA-256 manifest.
-backend/data/bonds_market.csv -text
+# Preserve fixture bytes for CSV checksum tests.
 backend/tests/fixtures/*.csv -text

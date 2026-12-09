@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { TradeTable } from '../trade-table/TradeTable';
 import { ResultsCards } from '../results-cards/ResultsCards';
 import { ArrowIcon, PlusIcon } from '../icons/Icons';
-import type { DemoCalculationResult, DemoInstrument, TradeRow, TradeRowError } from '../../types/session';
+import type { CalculationResult, BondInstrument, TradeRow, TradeRowError } from '../../types/session';
 import './SessionPanel.css';
 
 interface Props {
@@ -12,18 +12,17 @@ interface Props {
   onRemove?: (id: string) => void;
   onAdd?: () => void;
   onCalculate?: () => void;
-  onLoadDemo?: () => void;
   calculating?: boolean;
   calculateDisabled?: boolean;
-  instruments?: Record<string, DemoInstrument>;
-  result?: DemoCalculationResult | null;
+  instruments?: Record<string, BondInstrument>;
+  result?: CalculationResult | null;
   message?: ReactNode;
   error?: boolean;
   rowErrors?: Record<string, TradeRowError>;
   onFieldBlur?: (id: string, field: 'isin' | 'quantity') => void;
 }
 
-export function SessionPanel({ rows, readOnly = false, onChange, onRemove, onAdd, onCalculate, onLoadDemo, calculating = false, calculateDisabled = false, instruments, result, message, error = false, rowErrors, onFieldBlur }: Props) {
+export function SessionPanel({ rows, readOnly = false, onChange, onRemove, onAdd, onCalculate, calculating = false, calculateDisabled = false, instruments, result, message, error = false, rowErrors, onFieldBlur }: Props) {
   return <>
     {message && <p className={`status-message ${error ? 'status-error' : ''}`} role={error ? 'alert' : 'status'}>{message}</p>}
     <section className="session-panel" aria-busy={calculating} aria-label={readOnly ? 'Сохранённая сессия' : 'Ввод сделок'}>
@@ -31,7 +30,6 @@ export function SessionPanel({ rows, readOnly = false, onChange, onRemove, onAdd
       {!readOnly && <div className="session-actions">
         <div className="session-action-group">
           <button type="button" className="button button-secondary" disabled={readOnly || calculating} onClick={onAdd}><PlusIcon />Добавить</button>
-          {onLoadDemo && <button type="button" className="button button-secondary" disabled={readOnly || calculating} onClick={onLoadDemo}>Загрузить пример</button>}
         </div>
         <button type="button" className="button button-primary calculate-button" disabled={readOnly || calculating || calculateDisabled} onClick={onCalculate}>{calculating ? 'Расчёт…' : 'Рассчитать'}<ArrowIcon /></button>
       </div>}

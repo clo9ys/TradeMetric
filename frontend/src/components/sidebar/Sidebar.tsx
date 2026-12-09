@@ -1,5 +1,5 @@
 import { ChartIcon, DocumentIcon, UserIcon, SettingsIcon } from '../icons/Icons';
-import type { DemoCalculationResult, Page } from '../../types/session';
+import type { CalculationResult, Page } from '../../types/session';
 import './Sidebar.css';
 import { calculationTime } from '../../utils/numbers';
 
@@ -9,7 +9,7 @@ interface Props {
   onLogout?: () => void;
   signingOut?: boolean;
   page: Page;
-  calculations: DemoCalculationResult[];
+  calculations: CalculationResult[];
   selectedId: string | null;
   onSelect: (id: string) => void;
   loading: boolean;
