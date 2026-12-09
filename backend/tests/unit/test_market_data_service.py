@@ -359,7 +359,10 @@ async def test_snapshot_repository_filters_by_moscow_date():
 
     sql = str(session.statement.compile(dialect=postgresql.dialect()))
     assert result == []
-    assert "timezone(" in sql
+    # Полуинтервал московского дня позволяет использовать индекс fetched_at.
+    params = session.statement.compile(dialect=postgresql.dialect()).params
+    assert params["fetched_at_1"] == datetime(2026, 10, 25, tzinfo=MOSCOW)
+    assert params["fetched_at_2"] == datetime(2026, 10, 26, tzinfo=MOSCOW)
     assert "instrument_snapshots.fetched_at" in sql
     assert "instrument_snapshots.isin IN" in sql
     assert "ORDER BY instrument_snapshots.fetched_at DESC" in sql

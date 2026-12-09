@@ -616,7 +616,7 @@ async def test_all_real_market_isins_use_fixed_risks_and_cny_fx_atomically(datab
     from app.providers.cbr import CBRRateAdapter
     from app.providers.csv import CsvBondDataProvider
 
-    path = Path(__file__).resolve().parents[2] / "data/bonds_market.csv"
+    path = Path(__file__).resolve().parents[1] / "fixtures/bonds_market_2026_11_19.csv"
     metadata = json.loads(path.with_suffix(".meta.json").read_text(encoding="utf-8"))
     downloaded_at = datetime.fromisoformat(metadata["downloaded_at"])
     provider = CsvBondDataProvider(
@@ -635,7 +635,7 @@ async def test_all_real_market_isins_use_fixed_risks_and_cny_fx_atomically(datab
         day = downloaded_at.strftime("%d.%m.%Y")
         xml = (
             f'<ValCurs Date="{day}"><Valute><CharCode>CNY</CharCode>'
-            '<Nominal>10</Nominal><Value>110,0000</Value></Valute></ValCurs>'
+            "<Nominal>10</Nominal><Value>110,0000</Value></Valute></ValCurs>"
         )
         return httpx.Response(200, content=xml.encode())
 
