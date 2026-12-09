@@ -6,14 +6,15 @@ from fastapi import Cookie, Depends, Header, HTTPException, Request, status
 from app.config import get_settings
 from app.db.models import AuthSession
 from app.db.uow import UnitOfWork
-from app.domain.enums import UserRole
-from app.providers.cbr import CBRRateAdapter
+from app.domain.enums import MarketDataSource, UserRole
 from app.providers.factory import build_bond_provider
 from app.security import tokens_equal
 from app.services.admin_users import AdminUserService
 from app.services.auth import AuthService, NotAuthenticated
 from app.services.calculation import CalculationService
+from app.services.fx_cache import DailyFXService
 from app.services.market_data import MarketDataService
+from app.services.moex_cache import MoexMarketDataService
 
 SESSION_COOKIE = "tm_session"
 CSRF_HEADER = "X-CSRF-Token"
@@ -75,17 +76,24 @@ AdminUserServiceDep = Annotated[AdminUserService, Depends(get_admin_user_service
 
 def get_market_data_service(request: Request) -> MarketDataService:
     settings = get_settings()
-    provider, source = build_bond_provider(settings)
+    provider, source = build_bond_provider(
+        settings, moex_http=getattr(request.app.state, "moex_http", None)
+    )
     factory = request.app.state.db.session_factory
+    if source is MarketDataSource.MOEX:
+        return MoexMarketDataService(factory, provider, request.app.state.db.fetch_coordinator)
     return MarketDataService(UnitOfWork(factory), provider, source=source)
 
 
+def get_daily_fx_service(request: Request) -> DailyFXService:
+    return request.app.state.fx
+
+
 def get_calculation_service(request: Request) -> CalculationService:
-    settings = get_settings()
     factory = request.app.state.db.session_factory
     market_data = get_market_data_service(request)
     return CalculationService(
-        UnitOfWork(factory), market_data, CBRRateAdapter.from_settings(settings)
+        UnitOfWork(factory), market_data, fx_cache=get_daily_fx_service(request)
     )
 
 

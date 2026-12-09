@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     cbonds_password: str | None = None
     provider_timeout_seconds: float = 10.0
     demo_mode: bool = False
-    bond_data_source: Literal["csv", "cbonds"] = "csv"
+    bond_data_source: Literal["csv", "cbonds", "moex"] = "moex"
     csv_data_mode: Literal["demo", "market"] = "demo"
     csv_bonds_path: Path = Path("backend/data/bonds_demo.csv")
     csv_require_manifest: bool = False

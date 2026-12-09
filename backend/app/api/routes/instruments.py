@@ -1,16 +1,24 @@
-from fastapi import APIRouter
+from datetime import UTC, datetime
+from typing import Annotated
 
-from app.api.deps import CurrentSession
+from fastapi import APIRouter, Depends
+
+from app.api.deps import CurrentSession, get_market_data_service
 from app.config import get_settings
+from app.domain.isin import validate_isin
 from app.providers.csv import CsvBondDataProvider
 from app.providers.factory import build_bond_provider
+from app.services.market_data import MOSCOW
 
 router = APIRouter(prefix="/api/instruments", tags=["instruments"])
 
 
 @router.get("")
 async def instruments(_: CurrentSession) -> dict[str, object]:
-    provider, source = build_bond_provider(get_settings())
+    settings = get_settings()
+    if settings.bond_data_source == "moex":
+        return {"source": "moex", "catalog_available": False, "instruments": []}
+    provider, source = build_bond_provider(settings)
     bonds = await provider.list_bonds() if isinstance(provider, CsvBondDataProvider) else ()
     return {
         "source": source.value,
@@ -27,4 +35,30 @@ async def instruments(_: CurrentSession) -> dict[str, object]:
             }
             for bond in bonds
         ],
+    }
+
+
+@router.get("/{isin}")
+async def instrument(
+    isin: str,
+    _: CurrentSession,
+    market: Annotated[object, Depends(get_market_data_service)],
+) -> dict[str, object]:
+    isin = validate_isin(isin)
+    snapshots = await market.resolve_snapshots(
+        [isin],
+        calculation_date=datetime.now(UTC).astimezone(MOSCOW).date(),
+    )
+    row = snapshots[isin]
+    return {
+        "isin": row.isin,
+        "source": row.source,
+        "snapshot_id": str(row.id),
+        "settlement_date": row.settlement_date.isoformat() if row.settlement_date else None,
+        "issue_name": row.issue_name,
+        "issuer_name": row.issuer_name,
+        "currency": row.currency,
+        "coupon_type": row.coupon_type,
+        "quote_as_of_date": row.quote_as_of_date.isoformat(),
+        "default_quantity": 1,
     }

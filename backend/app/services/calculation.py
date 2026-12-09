@@ -16,6 +16,7 @@ from app.domain.isin import validate_isin
 from app.domain.market_data import NormalizedBondData
 from app.domain.position import validate_quantity
 from app.providers.fx import FXRate, FXRateProvider
+from app.services.fx_cache import snapshot_rate
 from app.services.market_data import MOSCOW, MarketDataService, snapshot_to_data
 
 RATE_SHIFT = Decimal("0.0001")
@@ -123,18 +124,20 @@ class CalculationService:
         fx_provider: FXRateProvider | None = None,
         *,
         clock: Callable[[], datetime] | None = None,
+        fx_cache=None,
     ) -> None:
         self._uow = uow
         self._market_data = market_data
         self._fx_provider = fx_provider
         self._clock = clock or (lambda: datetime.now(UTC))
+        self._fx_cache = fx_cache
 
     async def calculate(
         self,
         user_id: uuid.UUID,
         trades: Sequence[TradeRequest],
         *,
-        last_trading_date: date,
+        last_trading_date: date | None = None,
     ) -> CalculationResult:
         """Проверяет строки, получает снимки и курсы, считает и сохраняет результат"""
 
@@ -165,7 +168,9 @@ class CalculationService:
         if requested_at.tzinfo is None or requested_at.utcoffset() is None:
             raise ValueError("Время расчёта должно содержать часовой пояс")
         calculation_date = requested_at.astimezone(MOSCOW).date()
-        if type(last_trading_date) is not date or last_trading_date > calculation_date:
+        if last_trading_date is not None and (
+            type(last_trading_date) is not date or last_trading_date > calculation_date
+        ):
             raise InvalidCalculationError("Некорректная дата последнего торгового дня")
 
         prepared = await self._market_data.prepare_snapshots(
@@ -175,7 +180,13 @@ class CalculationService:
         )
         bonds = {isin: snapshot_to_data(snapshot) for isin, snapshot in prepared.snapshots.items()}
         fx_rates: dict[str, FXRate] = {}
+        fx_snapshots: dict[str, FXRateSnapshot] = {}
         for currency in dict.fromkeys(bond.currency for bond in bonds.values()):
+            if self._fx_cache is not None:
+                snapshot = await self._fx_cache.get_snapshot(currency, calculation_date)
+                fx_snapshots[currency] = snapshot
+                fx_rates[currency] = snapshot_rate(snapshot)
+                continue
             if currency == "RUB":
                 fx_rates[currency] = FXRate(
                     Decimal(1), calculation_date, "RUB", currency, requested_at
@@ -187,7 +198,7 @@ class CalculationService:
             rate.validate_for(currency, calculation_date)
             fx_rates[currency] = rate
 
-        fx_snapshots = {
+        new_fx_snapshots = {
             currency: FXRateSnapshot(
                 currency=currency,
                 rub_per_unit=rate.rub_per_unit,
@@ -197,7 +208,9 @@ class CalculationService:
                 source=rate.source,
             )
             for currency, rate in fx_rates.items()
+            if currency not in fx_snapshots
         }
+        fx_snapshots.update(new_fx_snapshots)
 
         metrics = [
             calculate_trade_metrics(
@@ -213,14 +226,18 @@ class CalculationService:
             requested_at=requested_at,
             calculated_at=calculated_at,
             methodology_version="dv01-python-v1",
-            data_policy_version="last-trading-day-v1",
+            data_policy_version="moex-daily-v2"
+            if any(b.source is MarketDataSource.MOEX for b in bonds.values())
+            else "last-trading-day-v1",
+            market_date=next(iter(bonds.values())).quote_as_of_date,
             warnings=[],
         )
 
         async with self._uow as uow:
             if prepared.new_snapshots:
                 await uow.snapshots.add_many(prepared.new_snapshots)
-            await uow.fx_snapshots.add_many(list(fx_snapshots.values()))
+            if new_fx_snapshots:
+                await uow.fx_snapshots.add_many(list(new_fx_snapshots.values()))
             saved_trades = [
                 CalculationTrade(
                     snapshot_id=prepared.snapshots[trade.isin].id,
