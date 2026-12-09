@@ -29,6 +29,7 @@ class MarketDataSource(str, Enum):
     RUDATA = "rudata"
     DEMO = "demo"
     CSV = "csv"
+    MOEX = "moex"
 
 
 class UserRole(str, Enum):

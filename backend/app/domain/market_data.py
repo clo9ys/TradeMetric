@@ -37,6 +37,8 @@ class NormalizedBondData:
     issuer_name: str | None = None
     quote_as_of_at: datetime | None = None
     risk_as_of_at: datetime | None = None
+    settlement_date: date | None = None
+    board_id: str | None = None
 
     @classmethod
     def from_provider(cls, **fields: object) -> Self:
@@ -70,7 +72,7 @@ class NormalizedBondData:
 
         self._require_date("quote_as_of_date", self.quote_as_of_date)
         self._require_aware_datetime("fetched_at", self.fetched_at)
-        for name in ("accrued_as_of_date", "risk_as_of_date"):
+        for name in ("accrued_as_of_date", "risk_as_of_date", "settlement_date"):
             value = getattr(self, name)
             if value is not None:
                 self._require_date(name, value)
@@ -101,9 +103,7 @@ class NormalizedBondData:
         if (self.accrued_per_bond is None) != (self.accrued_as_of_date is None):
             raise IncompleteMarketDataError("НКД и его дата должны быть указаны вместе")
         if self.coupon_type is CouponType.FIXED and (
-            self.modified_duration is None
-            or self.convexity is None
-            or self.risk_as_of_date is None
+            self.modified_duration is None or self.convexity is None or self.risk_as_of_date is None
         ):
             raise IncompleteMarketDataError("Для фиксированного купона необходимы риск-параметры")
         if self.coupon_type is CouponType.FLOATING and self.coupon_frequency is None:
@@ -119,9 +119,17 @@ class NormalizedBondData:
             raise ValueError("Последний торговый день не может быть позже даты расчёта")
         if self.quote_as_of_date != last_trading_date:
             raise StaleMarketDataError("Котировка не относится к последнему торговому дню")
-        if (self.coupon_type is CouponType.FIXED and self.risk_as_of_date != last_trading_date):
+        if self.coupon_type is CouponType.FIXED and self.risk_as_of_date != last_trading_date:
             raise StaleMarketDataError("Риск-параметры не относятся к последнему торговому дню")
-        if self.accrued_as_of_date is not None and self.accrued_as_of_date > calculation_date:
+        if self.settlement_date is not None:
+            if self.settlement_date < self.quote_as_of_date:
+                raise StaleMarketDataError("Дата расчётов раньше даты котировки")
+            if (
+                self.accrued_as_of_date is not None
+                and self.accrued_as_of_date != self.settlement_date
+            ):
+                raise StaleMarketDataError("НКД не соответствует дате расчётов")
+        elif self.accrued_as_of_date is not None and self.accrued_as_of_date > calculation_date:
             raise StaleMarketDataError("Дата НКД позже даты расчёта")
 
     @staticmethod

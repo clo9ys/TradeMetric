@@ -22,6 +22,10 @@ class InstrumentNotFoundError(MarketDataError):
     """Поставщик не знает указанный ISIN"""
 
 
+class UnsupportedInstrumentError(MarketDataError):
+    """Инструмент найден, но не поддерживается принятой методикой."""
+
+
 class ProviderUnavailableError(MarketDataError):
     """Поставщик не ответил или вернул техническую ошибку"""
 
