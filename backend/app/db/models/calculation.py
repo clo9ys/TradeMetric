@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, func, text
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, String, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -33,6 +33,7 @@ class Calculation(Base):
     calculated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     methodology_version: Mapped[str] = mapped_column(String(30))
     data_policy_version: Mapped[str] = mapped_column(String(30))
+    market_date: Mapped[date | None] = mapped_column(Date)
     warnings: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, default=list, server_default=text("'[]'::jsonb")
     )
