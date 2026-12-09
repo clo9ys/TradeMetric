@@ -152,7 +152,11 @@ async def test_selected_csv_source_is_loaded_once_and_then_cached(source):
 
 def test_config_selects_source_and_resolves_path_from_repository():
     settings = Settings(
-        _env_file=None, postgres_user="test", postgres_password="test", postgres_db="test"
+        _env_file=None,
+        postgres_user="test",
+        postgres_password="test",
+        postgres_db="test",
+        bond_data_source="csv",
     )
     provider, source = build_bond_provider(settings)
     assert source is MarketDataSource.DEMO

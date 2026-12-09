@@ -7,15 +7,18 @@ import hashlib
 import io
 import json
 from datetime import UTC, date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
 
 from app.config import get_settings
-from app.domain.enums import CouponType, MarketDataSource, PriceType, QuoteKind
+from app.domain.enums import CouponType, MarketDataSource
+from app.domain.errors import MarketDataError
 from app.domain.market_data import NormalizedBondData
 from app.providers.csv import OPTIONAL_COLUMNS, REQUIRED_COLUMNS, CsvBondDataProvider
+from app.providers.moex import normalize_moex_bond
+from app.providers.moex_http import MoexClient, moex_ssl_context, records
 from app.services.market_data import MOSCOW
 
 ISS = "https://iss.moex.com/iss"
@@ -26,9 +29,12 @@ CALCULATOR_URL = f"{ISS}/apps/bondization/yieldscalculator"
 FIXED_CNY_ISINS = ("RU000A10GEU5", "RU000A1054W1", "RU000A10CP52")
 
 
-def records(document: dict, block: str) -> list[dict]:
-    table = document[block]
-    return [dict(zip(table["columns"], row, strict=True)) for row in table["data"]]
+def _normalize_for_csv(*args, **kwargs):
+    # Сохраняем контракт экспортёра: непригодная запись исключается из подборки.
+    try:
+        return normalize_moex_bond(*args, **kwargs)
+    except MarketDataError as error:
+        raise ValueError(str(error)) from error
 
 
 def normalize_floater(
@@ -40,58 +46,28 @@ def normalize_floater(
     trade_date: date,
     fetched_at: datetime,
 ) -> NormalizedBondData:
-    """Полная цена T+1 из LAST (%) и ACCRUEDINT, без выдуманных риск-параметров."""
-    isin = security["ISIN"]
-    if (
-        description.get("ISIN") != isin
-        or issuer.get("isin") != isin
-        or quote["SECID"] != security["SECID"]
-        or quote["BOARDID"] != security["BOARDID"]
-        or description.get("BOND_TYPE") != FLOATING
-        or security["BONDTYPE"] != FLOATING
-    ):
-        raise ValueError("Данные выпуска, купона или котировки не согласованы")
-    if date.fromisoformat(quote["SYSTIME"][:10]) != trade_date or quote["NUMTRADES"] <= 0:
-        raise ValueError("Нет сделок на дату торгов")
-    if security["CURRENCYID"] != "SUR" or security["FACEUNIT"] != "SUR":
-        raise ValueError("В этой выгрузке используются рублёвые облигации")
-    settlement_date = date.fromisoformat(security["SETTLEDATE"])
-    if settlement_date < trade_date:
-        raise ValueError("Дата расчётов раньше даты торгов")
-    nominal = Decimal(str(security.get("FACEVALUEONSETTLEDATE") or security["FACEVALUE"]))
-    clean_percent = Decimal(str(quote["LAST"]))
-    accrued = Decimal(str(security["ACCRUEDINT"]))
-    if (
-        not accrued.is_finite()
-        or accrued < 0
-        or not clean_percent.is_finite()
-        or clean_percent <= 0
-    ):
-        raise ValueError("Некорректная цена или НКД")
-    frequency_text = description["COUPONFREQUENCY"]
-    frequency = int(frequency_text)
-    if Decimal(str(frequency_text)) != frequency:
-        raise ValueError("Частота купона должна быть целым числом")
-    dirty_price = nominal * clean_percent / Decimal(100) + accrued
-    return NormalizedBondData(
-        isin=isin,
-        source=MarketDataSource.CSV,
-        currency="RUB",
-        nominal_per_bond=nominal,
-        quote_kind=QuoteKind.AMOUNT,
-        quote_value=dirty_price,
-        price_type=PriceType.DIRTY,
-        quote_source=(
-            f"MOEX ISS {security['BOARDID']}; LAST percent + ACCRUEDINT; "
-            f"settlement={settlement_date}"
-        ),
-        quote_as_of_date=trade_date,
-        coupon_type=CouponType.FLOATING,
-        coupon_frequency=frequency,
+    """Общая нормализация MOEX с прежним контрактом исторического CSV."""
+    from dataclasses import replace
+
+    if security.get("FACEUNIT") != "SUR" or security.get("CURRENCYID") != "SUR":
+        raise ValueError("Эта CSV-подборка содержит только рублёвые флоатеры")
+    if security.get("BONDTYPE") != FLOATING or description.get("BOND_TYPE") != FLOATING:
+        raise ValueError("Неверный тип купона")
+    bond = _normalize_for_csv(
+        security,
+        quote,
+        description,
+        issuer,
+        trade_date=trade_date,
         fetched_at=fetched_at,
-        provider_instrument_id=security["SECID"],
-        issue_name=security["SECNAME"],
-        issuer_name=issuer.get("emitent_title") or None,
+    )
+    return replace(
+        bond,
+        source=MarketDataSource.CSV,
+        accrued_per_bond=None,
+        accrued_as_of_date=None,
+        settlement_date=None,
+        board_id=None,
     )
 
 
@@ -105,81 +81,29 @@ def normalize_fixed(
     trade_date: date,
     fetched_at: datetime,
 ) -> NormalizedBondData:
-    """Цена, НКД и риски fixed из одного ответа калькулятора на одну дату."""
-    isin = security["ISIN"]
-    currency = security["FACEUNIT"]
-    if (
-        description.get("ISIN") != isin
-        or issuer.get("isin") != isin
-        or calculated.get("SECID") != security["SECID"]
-        or quote.get("SECID") != security["SECID"]
-        or quote.get("BOARDID") != security["BOARDID"]
-        or security.get("COUPON_DETAILS") != FIXED_DETAILS
-        or currency != "CNY"
-        or security["CURRENCYID"] != currency
-        or calculated.get("FACEUNIT") != currency
-        or calculated.get("COUPONCURRENCYID") != currency
-    ):
-        raise ValueError("Несогласованный выпуск, купон или валюта fixed")
-    if (
-        calculated.get("TRADEDATE") != trade_date.isoformat()
-        or calculated.get("SETTLEDATE") != trade_date.isoformat()
-        or date.fromisoformat(quote["SYSTIME"][:10]) != trade_date
-        or quote["NUMTRADES"] <= 0
-    ):
-        raise ValueError("Цена и риски fixed относятся к другой дате")
-    if calculated.get("SELLTYPE") != "MATDATE" or calculated.get("OFFERDATE"):
-        raise ValueError("Калькулятор вернул расчёт к оферте вместо погашения")
-    if calculated.get("MATDATE") != security["MATDATE"]:
-        raise ValueError("Не совпадает дата погашения")
-    values = {}
-    for name in (
-        "FACEVALUE",
-        "PRICEPRC",
-        "PRICE",
-        "PRICEWACCINT",
-        "ACCINT",
-        "MODIFIEDDURATION",
-        "CONVEXITY",
-    ):
-        try:
-            value = Decimal(str(calculated[name]))
-        except (KeyError, InvalidOperation) as error:
-            raise ValueError(f"Отсутствует числовое поле калькулятора {name}") from error
-        if not value.is_finite():
-            raise ValueError(f"Некорректное поле калькулятора {name}")
-        values[name] = value
-    if (
-        values["PRICEPRC"] != Decimal(str(quote["LAST"]))
-        or values["FACEVALUE"] != Decimal(str(security["FACEVALUE"]))
-        or values["PRICE"] != values["FACEVALUE"] * values["PRICEPRC"] / 100
-        or values["PRICEWACCINT"] != values["PRICE"] + values["ACCINT"]
-    ):
-        raise ValueError("Калькулятор использовал другую цену или номинал")
-    return NormalizedBondData(
-        isin=isin,
-        source=MarketDataSource.CSV,
-        currency=currency,
-        nominal_per_bond=values["FACEVALUE"],
-        quote_kind=QuoteKind.AMOUNT,
-        quote_value=values["PRICEWACCINT"],
-        price_type=PriceType.DIRTY,
-        quote_source=(
-            f"MOEX ISS {security['BOARDID']}; yieldscalculator BY_PRICE_TO_MATURITY; "
-            f"valuation={trade_date}"
-        ),
-        quote_as_of_date=trade_date,
-        coupon_type=CouponType.FIXED,
+    """Тот же нормализатор fixed, сохранён формат первоначальной CSV-выгрузки."""
+    from dataclasses import replace
+
+    if security.get("FACEUNIT") != "CNY" or calculated.get("SETTLEDATE") != trade_date.isoformat():
+        raise ValueError("Эта CSV-подборка содержит fixed CNY с оценкой T+0")
+    bond = _normalize_for_csv(
+        security,
+        quote,
+        description,
+        issuer,
+        calculated=calculated,
+        trade_date=trade_date,
         fetched_at=fetched_at,
-        accrued_per_bond=values["ACCINT"],
-        accrued_as_of_date=trade_date,
-        coupon_frequency=int(description["COUPONFREQUENCY"]),
-        modified_duration=values["MODIFIEDDURATION"],
-        convexity=values["CONVEXITY"],
-        risk_as_of_date=date.fromisoformat(calculated["TRADEDATE"]),
-        provider_instrument_id=security["SECID"],
-        issue_name=security["SECNAME"],
-        issuer_name=issuer.get("emitent_title") or None,
+    )
+    return replace(
+        bond,
+        source=MarketDataSource.CSV,
+        settlement_date=None,
+        board_id=None,
+        quote_source=(
+            f"MOEX ISS {security['BOARDID']}; yieldscalculator "
+            f"BY_PRICE_TO_MATURITY; valuation={trade_date}"
+        ),
     )
 
 
@@ -190,10 +114,12 @@ async def export_csv(
     *,
     add_fixed: bool = False,
 ) -> dict:
+    http = MoexClient(client)
+
     async def fetch(url: str, **params) -> dict:
-        response = await client.get(url, params={"iss.meta": "off", **params})
-        response.raise_for_status()
-        return response.json(parse_float=Decimal)
+        if not url.startswith(ISS + "/"):
+            raise ValueError("Неизвестный адрес MOEX")
+        return await http.get(url[len(ISS) :], **params)
 
     document = await fetch(MARKET_URL)
     fetched_at = datetime.now(UTC)
@@ -392,7 +318,9 @@ async def main() -> None:
         parser.error("--count должен быть в диапазоне 1..1000")
     settings = get_settings()
     output = args.output or settings.resolved_csv_path
-    async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
+    async with httpx.AsyncClient(
+        timeout=20, follow_redirects=True, verify=moex_ssl_context()
+    ) as client:
         metadata = await export_csv(output, args.count, client, add_fixed=args.add_fixed)
     print(f"Saved {metadata['count']} real ISINs to {output}")
     print(f"Market date: {metadata['market_trade_date']}; updated: {metadata['updated_at']}")

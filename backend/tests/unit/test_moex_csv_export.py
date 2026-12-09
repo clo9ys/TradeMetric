@@ -19,10 +19,14 @@ from scripts.refresh_bonds_csv import (
     normalize_floater,
 )
 
-DATA = Path(__file__).resolve().parents[2] / "data/bonds_market.csv"
+DATA = Path(__file__).resolve().parents[1] / "fixtures/bonds_market_2026_11_19.csv"
 META = json.loads(DATA.with_suffix(".meta.json").read_text(encoding="utf-8"))
 NOW = datetime.fromisoformat(META["downloaded_at"])
-EVIDENCE = json.loads(DATA.with_suffix(".source.json").read_text(encoding="utf-8"))
+EVIDENCE = json.loads(
+    (Path(__file__).resolve().parents[2] / "data/bonds_market.source.json").read_text(
+        encoding="utf-8"
+    )
+)
 
 
 async def test_real_floating_and_fixed_isins_match_source_and_calculate():
