@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.errors import register_error_handlers
-from app.api.routes import admin, auth, calculations, health, instruments
+from app.api.routes import admin, auth, calculations, currencies, health, instruments
 from app.config import get_settings
 from app.db.engine import DatabaseManager
 
@@ -25,6 +25,7 @@ def create_app() -> FastAPI:
 
     app.include_router(calculations.router)
     app.include_router(instruments.router)
+    app.include_router(currencies.router)
     if get_settings().demo_mode:
         from app.api.routes import demo
 
