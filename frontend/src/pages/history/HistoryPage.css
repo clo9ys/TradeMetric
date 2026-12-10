@@ -19,10 +19,6 @@
 .history-item:hover { border-color: var(--color-accent); background: var(--color-input); }
 .history-item-selected, .history-item-selected:hover { border-color: var(--color-primary); box-shadow: 0 0 0 1px var(--color-primary); background: var(--color-input); }
 .history-detail { margin-top: 24px; }
-.history-detail .session-name-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin: 0 0 12px; }
-.history-detail .session-name-heading h2 { margin: 0; font-size: 22px; line-height: 1.4; }
-.history-detail .rename-session { min-height: 44px; padding: 10px 14px; border: 1px solid var(--color-border); border-radius: 8px; color: var(--color-brand); background: var(--color-surface); font-size: 15px; font-weight: 400; }
-.history-detail .rename-session:hover { background: var(--color-input); border-color: var(--color-accent); }
 .history-detail .result-provenance { margin-top: 0; font-size: 14px; }
 .history-limit { margin: 16px 0 0; }
 @media (max-width: 760px) { .history-search { flex-basis: 100%; width: 100%; max-width: 36rem; } .history-filters .date-field { flex: 1 1 140px; } .history-filters > .compact-button { margin-top: 0; } .history-item { flex-basis: min(260px, 80vw); } }

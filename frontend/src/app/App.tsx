@@ -115,7 +115,7 @@ export function App() {
       <WorkspaceLayout adminMode={adminMode} page={workspacePage} accountEmail={user.email} onLogout={handleLogout} calculations={namedCalculations} selectedHistoryId={selectedHistoryId} onHistorySelect={id => { setSelectedHistoryId(id); setHistorySelectionRevision(value => value + 1); }} historyLoading={historyLoading} historyError={historyError}>
         {nameStorageError && <p className="status-error" role="alert">{nameStorageError}</p>}
         <div hidden={workspacePage !== 'new'}><NewSessionPage onCalculated={(id, name) => { saveSessionName(id, name); setHistoryRevision(value => value + 1); }} /></div>
-        <div hidden={workspacePage !== 'history'}><HistoryPage selectionRevision={historySelectionRevision} calculations={namedCalculations} selectedId={selectedHistoryId} onSelect={setSelectedHistoryId} loading={historyLoading} error={historyError} onRename={saveSessionName} onRetry={() => setHistoryRevision(value => value + 1)} /></div>
+        <div hidden={workspacePage !== 'history'}><HistoryPage selectionRevision={historySelectionRevision} calculations={namedCalculations} selectedId={selectedHistoryId} onSelect={setSelectedHistoryId} loading={historyLoading} error={historyError} onRetry={() => setHistoryRevision(value => value + 1)} /></div>
       </WorkspaceLayout>
     </div>
   </>;

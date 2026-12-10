@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { DateField } from '../../components/date-field/DateField';
 import { RequestState } from '../../components/request-state/RequestState';
-import { SessionNameEditor } from '../../components/session-name/SessionNameEditor';
 import { ResultsCards } from '../../components/results-cards/ResultsCards';
 import { DEFAULT_SESSION_NAME } from '../../utils/sessionNames';
 import { filterHistory } from '../../utils/history';
@@ -12,9 +11,9 @@ import './HistoryPage.css';
 interface Props {
   selectionRevision?: number;
   calculations: CalculationResult[]; selectedId: string | null; onSelect: (id: string) => void;
-  loading: boolean; error: string; onRetry: () => void; onRename: (id: string, name: string) => void;
+  loading: boolean; error: string; onRetry: () => void;
 }
-export function HistoryPage({ calculations, selectedId, onSelect, loading, error, onRename, onRetry, selectionRevision = 0 }: Props) {
+export function HistoryPage({ calculations, selectedId, onSelect, loading, error, onRetry, selectionRevision = 0 }: Props) {
   const [query, setQuery] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -47,7 +46,7 @@ export function HistoryPage({ calculations, selectedId, onSelect, loading, error
         <span>Сделок: {item.trades.length} · DV01 {money(item.total_dv01_rub, 6)}</span>
       </button>)}
     </div>}
-    {selected && <div className="history-detail"><SessionNameEditor key={selected.calculation_id} name={selected.title || DEFAULT_SESSION_NAME} onSave={name => onRename(selected.calculation_id, name)} /><ResultsCards key={selected.calculation_id} result={selected} /></div>}
+    {selected && <div className="history-detail" key={selected.calculation_id}><ResultsCards result={selected} /></div>}
     {calculations.length > 0 && <p className="history-limit">Поиск работает по загруженным расчётам. Просмотр более ранних записей пока недоступен.</p>}
   </section>;
 }
