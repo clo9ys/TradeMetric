@@ -108,6 +108,18 @@ class DailyFXService:
                 session.add_all(list(snapshots.values()))
             return snapshots
 
+    async def get_display_snapshots(self, requested_date):
+        """Для истории используем только набор, сохранённый на дату расчёта."""
+        today = self.clock().astimezone(MOSCOW).date()
+        if requested_date > today:
+            raise FXRateUnavailableError("Нельзя получить курс на будущую дату")
+        if requested_date == today:
+            return await self.get_daily_snapshots(requested_date)
+        rows = await self._read_batch(requested_date)
+        if rows is None:
+            raise FXRateUnavailableError("На дату этого расчёта нет сохранённого набора курсов ЦБ")
+        return rows
+
     async def get_snapshot(self, currency, calculation_date):
         if currency != "RUB":
             rows = await self.get_daily_snapshots(calculation_date)
