@@ -4,11 +4,12 @@ import { ChevronIcon } from '../icons/Icons';
 import type { Currency, Page } from '../../types/session';
 import { currencyName, filterCurrencies } from '../../utils/currencies';
 import './WorkspaceHeader.css';
+import { useDisplayCurrency } from '../../contexts/ResultCurrency';
 
 interface Props { adminMode?: boolean; page: Page }
 
 export function WorkspaceHeader({ adminMode = false, page }: Props) {
-  const currency = 'RUB';
+  const { currency, chooseCurrency: setCurrency } = useDisplayCurrency();
   const [isOpen, setIsOpen] = useState(false);
   const [currencies, setCurrencies] = useState<Currency[]>(['RUB']);
   const [currenciesLoading, setCurrenciesLoading] = useState(true);
@@ -64,7 +65,7 @@ export function WorkspaceHeader({ adminMode = false, page }: Props) {
   }
 
   function chooseCurrency(code: Currency) {
-    if (code !== 'RUB') return;
+    setCurrency(code);
     setIsOpen(false);
     triggerRef.current?.focus();
   }
@@ -108,7 +109,7 @@ export function WorkspaceHeader({ adminMode = false, page }: Props) {
             else openPicker();
           }
         }}>
-        <span>Валюта расчёта:</span><span>{currency}</span><ChevronIcon />
+        <span>Валюта результата:</span><span>{currency}</span><ChevronIcon />
       </button>
       {isOpen && <div className="currency-picker-options">
         <input ref={searchRef} className="currency-picker-search" type="search"
@@ -119,11 +120,11 @@ export function WorkspaceHeader({ adminMode = false, page }: Props) {
           onKeyDown={handleSearchKeyDown} />
         {currenciesLoading && <p className="currency-picker-status" role="status">Загружаем валюты…</p>}
         {currenciesError && <div className="currency-picker-status" role="status">Не удалось загрузить валюты. <button type="button" className="currency-picker-retry" onClick={() => setCurrenciesRevision(value => value + 1)}>Повторить</button></div>}
-        <p className="currency-picker-status">Итоги рассчитываются в RUB. Остальные валюты доступны как валюты бумаг.</p>
-        <div className="currency-picker-list" id={listId} role="listbox" aria-label="Валюты расчёта и бумаг" aria-busy={currenciesLoading}>
+        <p className="currency-picker-status">Стоимость и DV01 отображаются в выбранной валюте по курсу ЦБ на дату расчёта</p>
+        <div className="currency-picker-list" id={listId} role="listbox" aria-label="Валюта результата" aria-busy={currenciesLoading}>
         {filteredCurrencies.map((option, index) => <button key={option} type="button" tabIndex={-1}
           id={`${listId}-${option}`} data-active={index === activeIndex}
-          className="currency-picker-option" role="option" aria-selected={option === currency} disabled={option !== 'RUB'}
+          className="currency-picker-option" role="option" aria-selected={option === currency}
           ref={element => { optionRefs.current[index] = element; }}
           // Safari может увести фокус в body до click и закрыть список через onBlur.
           // Сохраняем фокус в поиске до выбора.

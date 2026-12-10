@@ -1,12 +1,15 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { CalculationTrade, CalculationResult } from '../../types/session';
-import { calculationTime, formatDecimal, money } from '../../utils/numbers';
+import { calculationTime, formatDecimal } from '../../utils/numbers';
+import { useResultCurrency } from '../../contexts/ResultCurrency';
 import './TradeDetails.css';
 import { instrumentName } from '../../utils/instruments';
 
 interface Props { result: CalculationResult; trade: CalculationTrade; index: number; onClose: () => void }
 
 export function TradeDetails({ result, trade, index, onClose }: Props) {
+  const display = useResultCurrency(result);
+  const money = display.money;
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const [tab, setTab] = useState<'calculation' | 'instrument'>('calculation');
@@ -44,8 +47,9 @@ export function TradeDetails({ result, trade, index, onClose }: Props) {
     <div className="detail-tabs" role="group" aria-label="Раздел подробностей"><button type="button" aria-pressed={tab === 'calculation'} onClick={() => setTab('calculation')}>Расчёт сделки</button><button type="button" aria-pressed={tab === 'instrument'} onClick={() => setTab('instrument')}>О бумаге</button></div>
     {tab === 'calculation' ? <section className="detail-content" aria-label="Расчёт сделки">
       <div className="detail-outcome"><span>DV01 сделки</span><strong>{money(trade.dv01_rub, 6)}</strong><p>Изменение стоимости при сдвиге ставки на +1 базисный пункт по используемой методике.</p></div>
+      {display.currency !== 'RUB' && <p className="detail-note">{display.error || (display.loading ? 'Загружаем курс…' : `Перевод из RUB: делим на ${display.rate} RUB за 1 ${display.currency}. Банк России, дата действия ${display.document?.effective_date}`)}</p>}
       <h3>Данные сохранённого расчёта</h3>
-      <dl className="detail-facts"><div><dt>Количество бумаг</dt><dd>{trade.quantity} шт.</dd></div><div><dt>Стоимость позиции</dt><dd>{money(trade.fair_value_rub)}</dd></div><div><dt>Валюта бумаги</dt><dd>{trade.currency || 'Не указана'}</dd></div><div><dt>Валюта результата</dt><dd>RUB</dd></div><div><dt>Купон</dt><dd>{coupon}</dd></div></dl>
+      <dl className="detail-facts"><div><dt>Количество бумаг</dt><dd>{trade.quantity} шт.</dd></div><div><dt>Стоимость позиции</dt><dd>{money(trade.fair_value_rub)}</dd></div><div><dt>Валюта бумаги</dt><dd>{trade.currency || 'Не указана'}</dd></div><div><dt>Валюта результата</dt><dd>{display.currency}</dd></div><div><dt>Купон</dt><dd>{coupon}</dd></div></dl>
       {hasInputs && <>
         <h3>Параметры, использованные в расчёте</h3>
         <dl className="detail-facts">
@@ -68,8 +72,10 @@ export function TradeDetails({ result, trade, index, onClose }: Props) {
       {trade.fx_rate_rub && <dl className="detail-facts"><div><dt>Курс к рублю за единицу валюты</dt><dd>{trade.fx_rate_rub}</dd></div><div><dt>Источник курса</dt><dd>{trade.fx_source === 'CBR' ? 'Банк России' : trade.fx_source || 'Не указан'}</dd></div><div><dt>Дата действия курса</dt><dd>{trade.fx_effective_date || 'Не указана'}</dd></div></dl>}
       {hasInputs ? <div className="detail-substitution">
         <h3>Подстановка использованных значений</h3>
+        {display.currency !== 'RUB' && <p>Базовый расчёт сохранён в RUB. Затем стоимость и DV01 переводятся в {display.currency}.</p>}
         <p className="detail-formula">Стоимость = {trade.quantity} × {trade.dirty_price_per_bond} × {trade.fx_rate_rub} = {trade.fair_value_rub} RUB</p>
         <p className="detail-formula">DV01 = {trade.fair_value_rub} × (−({trade.duration_used}) × 0,0001 + ½ × {trade.convexity_used} × 0,0001²) = {trade.dv01_rub} RUB</p>
+        {display.currency !== 'RUB' && display.rate && <><p className="detail-formula">Стоимость в {display.currency} = {trade.fair_value_rub} RUB / {display.rate} = {money(trade.fair_value_rub)}</p><p className="detail-formula">DV01 в {display.currency} = {trade.dv01_rub} RUB / {display.rate} = {money(trade.dv01_rub, 6)}</p></>}
       </div> : <div className="detail-unavailable"><h3>Подробные параметры не переданы</h3><p>Для этой записи доступен сохранённый результат. Обновите страницу, чтобы загрузить подробности. Недостающие значения не заменяются текущими котировками.</p></div>}
       <p className="detail-footnote">Показаны данные выбранной строки сохранённого расчёта. Текущие рыночные котировки не подменяют исторический результат. Числа округлены только для отображения.</p>
     </section> : <section className="detail-content" aria-label="О бумаге"><h3>Сведения об инструменте</h3><dl className="detail-facts"><div><dt>ISIN</dt><dd>{trade.isin}</dd></div><div><dt>Наименование</dt><dd>{instrumentName(trade.issue_name)}</dd></div><div><dt>Эмитент</dt><dd>{trade.issuer_name || 'Не указан'}</dd></div><div><dt>Валюта</dt><dd>{trade.currency || 'Не указана'}</dd></div><div><dt>Купон</dt><dd>{coupon}</dd></div><div><dt>Источник</dt><dd>{sourceName}</dd></div><div><dt>Дата котировки</dt><dd>{trade.quote_as_of_date || 'Не указана'}</dd></div>{trade.settlement_date && <div><dt>Дата денежных расчётов</dt><dd>{trade.settlement_date}</dd></div>}{trade.board_id && <div><dt>Режим торгов</dt><dd>{trade.board_id}</dd></div>}</dl></section>}

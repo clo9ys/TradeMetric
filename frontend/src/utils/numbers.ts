@@ -35,6 +35,21 @@ export function formatDecimal(value: string, digits = 2): string {
 }
 
 export const money = (value: string, digits = 2) => `${formatDecimal(value, digits)} ₽`;
+
+// Делим десятичные значения как целые дроби. Округляем только итог отображения.
+export function currencyMoney(value: string, currency: string, rubPerUnit: string, digits = 2): string {
+  try {
+    const amount = decimal(value), rate = decimal(rubPerUnit);
+    if (rate.units <= 0n) throw new Error('Invalid rate');
+    const negative = amount.units < 0n;
+    const numerator = (negative ? -amount.units : amount.units) * 10n ** BigInt(rate.scale + digits);
+    const denominator = rate.units * 10n ** BigInt(amount.scale);
+    const rounded = (2n * numerator + denominator) / (2n * denominator);
+    const raw = rounded.toString().padStart(digits + 1, '0');
+    const scaled = (negative ? '-' : '') + (digits ? raw.slice(0, -digits) + '.' + raw.slice(-digits) : raw);
+    return `${formatDecimal(scaled, digits)} ${currency === 'RUB' ? '₽' : currency}`;
+  } catch { return '—'; }
+}
 export function calculationTime(value?: string): string {
   if (!value || Number.isNaN(Date.parse(value))) return 'Время не указано';
   return new Date(value).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'short' });

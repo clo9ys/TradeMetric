@@ -193,3 +193,13 @@ test('complete saved inputs display accrual, actual risks and exact substitution
   assert.ok(!html.includes('Подробные параметры не переданы'));
   assert.ok(!html.includes('Часть исходных данных недоступна'));
 });
+
+
+test('converts result money using exact decimal division and only final display rounding', () => {
+  assert.equal(compact(numbers.currencyMoney('12350.7', 'CNY', '12.3507')), '1000CNY');
+  assert.equal(compact(numbers.currencyMoney('-12350.7', 'CNY', '12.3507')), '−1000CNY');
+  assert.equal(compact(numbers.currencyMoney('9007199254740993.125', 'USD', '1')), '9007199254740993,13USD');
+  assert.equal(numbers.currencyMoney('-0.015', 'USD', '3', 2), '−0,01 USD');
+  assert.equal(numbers.currencyMoney('1', 'USD', '3', 6), '0,333333 USD');
+  assert.equal(numbers.currencyMoney('100', 'USD', '0'), '—');
+});

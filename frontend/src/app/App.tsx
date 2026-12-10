@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ResultCurrencyProvider } from '../contexts/ResultCurrency';
 import { fetchCurrentUser, logout } from '../api/auth';
 import type { CurrentUser } from '../api/auth';
 import { apiRequest, onUnauthorized } from '../api/client';
@@ -109,7 +110,7 @@ export function App() {
   if (user === null) return <LoginPage onLoggedIn={handleLoggedIn} />;
 
   // Сохраняем черновик при переключении вкладок до перезагрузки страницы.
-  return <>
+  return <ResultCurrencyProvider>
     {visiblePage === 'admin' && <main className="admin-workspace"><header className="admin-workspace-header"><a className="admin-back" href="#adm_new">Вернуться к расчётам</a><span>Администрирование</span></header><AdminPage currentUserId={user.id} onOwnPasswordChanged={() => { setUser(null); location.hash = '#login'; }} /></main>}
     <div hidden={visiblePage === 'admin'}>
       <WorkspaceLayout adminMode={adminMode} page={workspacePage} accountEmail={user.email} onLogout={handleLogout} calculations={namedCalculations} selectedHistoryId={selectedHistoryId} onHistorySelect={id => { setSelectedHistoryId(id); setHistorySelectionRevision(value => value + 1); }} historyLoading={historyLoading} historyError={historyError}>
@@ -118,5 +119,5 @@ export function App() {
         <div hidden={workspacePage !== 'history'}><HistoryPage selectionRevision={historySelectionRevision} calculations={namedCalculations} selectedId={selectedHistoryId} onSelect={setSelectedHistoryId} loading={historyLoading} error={historyError} onRetry={() => setHistoryRevision(value => value + 1)} /></div>
       </WorkspaceLayout>
     </div>
-  </>;
+  </ResultCurrencyProvider>;
 }

@@ -34,8 +34,8 @@ test('sends only trades and lets the server choose market date', async () => {
   } finally { globalThis.fetch = original; }
 });
 
-test('result currency stays RUB in the updated header', () => {
+test('result currency defaults to RUB in the updated header', () => {
   const html = renderToStaticMarkup(createElement(WorkspaceHeader, { page: 'new', currency: 'RUB', onCurrencyChange() {} }));
-  assert.match(html, /Валюта расчёта:<\/span><span>RUB/);
+  assert.match(html, /Валюта результата:<\/span><span>RUB/);
   assert.doesNotMatch(html, /role="combobox"|role="listbox"/);
 });

@@ -4,9 +4,15 @@ import { RequestState } from '../../components/request-state/RequestState';
 import { ResultsCards } from '../../components/results-cards/ResultsCards';
 import { DEFAULT_SESSION_NAME } from '../../utils/sessionNames';
 import { filterHistory } from '../../utils/history';
-import { calculationTime, money } from '../../utils/numbers';
+import { calculationTime } from '../../utils/numbers';
+import { useResultCurrency } from '../../contexts/ResultCurrency';
 import type { CalculationResult } from '../../types/session';
 import './HistoryPage.css';
+
+function HistoryDV01({ result }: { result: CalculationResult }) {
+  const display = useResultCurrency(result);
+  return <>DV01 {display.money(result.total_dv01_rub, 6)}</>;
+}
 
 interface Props {
   selectionRevision?: number;
@@ -43,7 +49,7 @@ export function HistoryPage({ calculations, selectedId, onSelect, loading, error
         className={'history-item ' + (item.calculation_id === selected?.calculation_id ? 'history-item-selected' : '')}
         aria-pressed={item.calculation_id === selected?.calculation_id} onClick={() => onSelect(item.calculation_id)}>
         <strong>{item.title || DEFAULT_SESSION_NAME}</strong><time dateTime={item.calculated_at}>{calculationTime(item.calculated_at)} МСК</time>
-        <span>Сделок: {item.trades.length} · DV01 {money(item.total_dv01_rub, 6)}</span>
+        <span>Сделок: {item.trades.length} · <HistoryDV01 result={item} /></span>
       </button>)}
     </div>}
     {selected && <div className="history-detail" key={selected.calculation_id}><ResultsCards result={selected} /></div>}
