@@ -30,7 +30,7 @@ test('login, new ISINs, real calculation, repeated snapshots and personal histor
   expect(first.trades[1].currency).toBe('CNY');
   expect(first.trades[1].fx_rate.source).toBe('CBR');
   await expect(form.getByRole('region', { name: 'Результат по сделкам', exact: true })).toBeVisible();
-  await expect(form.getByText('Расчёт сохранён в истории.', { exact: true })).toBeVisible();
+  await expect(form.getByText('Расчёт сохранён в истории', { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('calculation.png'), fullPage: true });
 
   await form.getByLabel('Объём, строка 1', { exact: true }).fill('3');
@@ -40,7 +40,7 @@ test('login, new ISINs, real calculation, repeated snapshots and personal histor
   expect(repeatHttp.status()).toBe(200);
   const repeat = await repeatHttp.json();
   expect(repeat.trades.map((trade: { snapshot_id: string }) => trade.snapshot_id)).toEqual(first.trades.map((trade: { snapshot_id: string }) => trade.snapshot_id));
-  await expect(form.getByText('Расчёт сохранён в истории.', { exact: true })).toBeVisible();
+  await expect(form.getByText('Расчёт сохранён в истории', { exact: true })).toBeVisible();
   await page.getByRole('navigation', { name: 'Расчёты', exact: true }).getByRole('link', { name: 'История', exact: true }).click();
   await page.getByRole('button', { name: new RegExp(sessionName) }).first().click();
   const history = page.getByRole('region', { name: 'История сессий', exact: true });
