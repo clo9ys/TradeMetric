@@ -1,7 +1,13 @@
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
-from app.domain.errors import DomainError, FXRateUnavailableError, ProviderUnavailableError
+from app.domain.errors import (
+    DomainError,
+    FXRateUnavailableError,
+    PortfolioMarketDataError,
+    ProviderUnavailableError,
+    QuoteConfirmationRequired,
+)
 from app.services.admin_users import AdminRuleViolation, EmailTaken, UserNotFound
 from app.services.auth import InvalidCredentials, NotAuthenticated
 
@@ -9,6 +15,18 @@ from app.services.auth import InvalidCredentials, NotAuthenticated
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(DomainError)
     async def domain_error(request: Request, exc: DomainError) -> JSONResponse:
+        if isinstance(exc, QuoteConfirmationRequired):
+            return JSONResponse(status_code=409, content={"detail": str(exc), "quotes": exc.quotes})
+        if isinstance(exc, PortfolioMarketDataError):
+            errors = {isin: str(error) for isin, error in exc.errors.items()}
+            status_code = (
+                503
+                if all(isinstance(e, ProviderUnavailableError) for e in exc.errors.values())
+                else 400
+            )
+            return JSONResponse(
+                status_code=status_code, content={"detail": str(exc), "instrument_errors": errors}
+            )
         code = 503 if isinstance(exc, (ProviderUnavailableError, FXRateUnavailableError)) else 400
         return JSONResponse(status_code=code, content={"detail": str(exc)})
 

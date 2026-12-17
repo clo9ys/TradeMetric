@@ -13,4 +13,5 @@ class CalculationTradeInput(BaseModel):
 class CalculationInput(BaseModel):
     # MOEX определяет дату на сервере; поле оставлено для совместимости CSV/Cbonds.
     last_trading_date: date | None = None
+    confirmed_quote_ids: set[uuid.UUID] = Field(default_factory=set)
     trades: list[CalculationTradeInput] = Field(min_length=1)

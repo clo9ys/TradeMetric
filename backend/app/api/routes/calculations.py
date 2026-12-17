@@ -53,6 +53,7 @@ async def calculate(
             for trade in payload.trades
         ],
         last_trading_date=payload.last_trading_date,
+        confirmed_quote_ids=payload.confirmed_quote_ids,
     )
     # Pydantic в JSON-режиме представляет Decimal строкой
     return TypeAdapter(CalculationResult).dump_python(result, mode="json")

@@ -18,6 +18,10 @@ def saved_calculation(**snapshot_fields):
         coupon_type="floating",
         source="moex",
         quote_as_of_date=date(2026, 12, 9),
+        quote_source="MOEX ISS",
+        quote_lag_sessions=None,
+        offer_date_used=None,
+        settlement_currency=None,
         quote_kind="amount",
         quote_value=Decimal("1006.75"),
         price_type="dirty",
@@ -47,7 +51,12 @@ def saved_calculation(**snapshot_fields):
         fx_snapshot=SimpleNamespace(fetched_at=now),
     )
     return SimpleNamespace(
-        id=uuid.uuid4(), calculated_at=now, market_date=date(2026, 12, 9), trades=[trade]
+        id=uuid.uuid4(),
+        requested_at=now,
+        calculated_at=now,
+        market_date=date(2026, 12, 9),
+        warnings=[],
+        trades=[trade],
     )
 
 

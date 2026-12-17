@@ -5,9 +5,14 @@ from sqlalchemy import select
 
 from app.db.models import MarketDayContext
 from app.db.repositories.snapshot import SnapshotRepository
-from app.domain.errors import IncompleteMarketDataError, StaleMarketDataError
+from app.domain.errors import (
+    IncompleteMarketDataError,
+    MarketDataError,
+    PortfolioMarketDataError,
+    StaleMarketDataError,
+)
 from app.domain.isin import validate_isin
-from app.providers.moex import MoexBondDataProvider
+from app.providers.moex import MAX_QUOTE_LAG, QUOTE_RECHECK, MoexBondDataProvider
 from app.services.market_data import MOSCOW, PreparedMarketData, _to_snapshot, snapshot_to_data
 
 logger = logging.getLogger(__name__)
@@ -56,41 +61,66 @@ class MoexMarketDataService:
         # Клиентская дата намеренно не определяет свежесть MOEX.
         market_date = await self.market_date(calculation_date)
         resolved = {}
-        for isin in dict.fromkeys(validate_isin(i) for i in isins):
-            async with self.coordinator.hold(f"moex-bond:{calculation_date}:{isin}"):
-                async with self.sessions() as session:
-                    cached = await SnapshotRepository(session).get_fetched_on_date(
-                        [isin], calculation_date, source="moex"
-                    )
-                    for snapshot in cached:
-                        if snapshot.source != "moex":
-                            continue
-                        try:
-                            snapshot_to_data(snapshot).validate_freshness(
-                                calculation_date=calculation_date, last_trading_date=market_date
-                            )
-                        except (IncompleteMarketDataError, StaleMarketDataError):
-                            continue
-                        resolved[isin] = snapshot
-                        logger.info("cache_hit source=moex isin=%s date=%s", isin, calculation_date)
-                        break
-                if isin in resolved:
-                    continue
-                logger.info("cache_miss source=moex isin=%s date=%s", isin, calculation_date)
-                data = await self.provider.get_bond(isin)
-                if data.isin != isin or data.source.value != "moex":
-                    raise IncompleteMarketDataError("MOEX вернула другой инструмент или источник")
-                data.validate_freshness(
-                    calculation_date=calculation_date, last_trading_date=market_date
-                )
-                if data.fetched_at.astimezone(MOSCOW).date() != calculation_date:
-                    raise StaleMarketDataError("Данные загружены не в день расчёта по Москве")
-                snapshot = _to_snapshot(data)
-                async with self.sessions.begin() as session:
-                    session.add(snapshot)
-                resolved[isin] = snapshot
-        # Кэш уже сохранён отдельно. Ошибка расчёта не удаляет пригодный кэш.
+        errors: dict[str, MarketDataError] = {}
+        unique_isins = list(dict.fromkeys(validate_isin(i) for i in isins))
+        for isin in unique_isins:
+            try:
+                resolved[isin] = await self._resolve_one(isin, calculation_date, market_date)
+            except MarketDataError as error:
+                if len(unique_isins) == 1:
+                    raise
+                errors[isin] = error
+        if errors:
+            raise PortfolioMarketDataError(errors)
+        # Пригодные снимки записаны отдельно от расчёта портфеля.
         return PreparedMarketData(resolved, ())
+
+    async def _resolve_one(self, isin: str, calculation_date: date, market_date: date):
+        async with self.coordinator.hold(f"moex-bond:{calculation_date}:{isin}"):
+            async with self.sessions() as session:
+                cached = await SnapshotRepository(session).get_fetched_on_date(
+                    [isin], calculation_date, source="moex"
+                )
+                for snapshot in cached:
+                    if (
+                        snapshot.market_reference_date != market_date
+                        or snapshot.quote_lag_sessions is None
+                        or not 0 <= snapshot.quote_lag_sessions <= MAX_QUOTE_LAG
+                        or snapshot.quote_as_of_date > market_date
+                        or (
+                            snapshot.quote_fallback_reason is not None
+                            and self.clock() - snapshot.fetched_at >= QUOTE_RECHECK
+                        )
+                    ):
+                        continue
+                    try:
+                        snapshot_to_data(snapshot).validate_freshness(
+                            calculation_date=calculation_date,
+                            last_trading_date=snapshot.quote_as_of_date,
+                        )
+                    except (IncompleteMarketDataError, StaleMarketDataError):
+                        continue
+                    logger.info("cache_hit source=moex isin=%s date=%s", isin, calculation_date)
+                    return snapshot
+            logger.info("cache_miss source=moex isin=%s date=%s", isin, calculation_date)
+            quote = await self.provider.get_best_quote(isin, market_date)
+            data = quote.bond
+            if data.isin != isin or data.source.value != "moex":
+                raise IncompleteMarketDataError("MOEX вернула другой инструмент или источник")
+            if data.quote_as_of_date > market_date or not 0 <= quote.lag <= MAX_QUOTE_LAG:
+                raise StaleMarketDataError(f"{isin}: котировка вне разрешённых торговых дат")
+            data.validate_freshness(
+                calculation_date=calculation_date, last_trading_date=data.quote_as_of_date
+            )
+            if data.fetched_at.astimezone(MOSCOW).date() != calculation_date:
+                raise StaleMarketDataError("Данные загружены не в день расчёта по Москве")
+            snapshot = _to_snapshot(data)
+            snapshot.market_reference_date = market_date
+            snapshot.quote_lag_sessions = quote.lag
+            snapshot.quote_fallback_reason = quote.fallback_reason
+            async with self.sessions.begin() as session:
+                session.add(snapshot)
+            return snapshot
 
     async def resolve_snapshots(self, isins, *, calculation_date, last_trading_date=None):
         return (

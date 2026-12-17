@@ -1,6 +1,7 @@
 import asyncio
 import os
 import uuid
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -21,9 +22,14 @@ from app.db.models import (
     User,
 )
 from app.db.uow import UnitOfWork
-from app.domain.errors import FXRateUnavailableError, InstrumentNotFoundError
+from app.domain.errors import (
+    FXRateUnavailableError,
+    InstrumentNotFoundError,
+    PortfolioMarketDataError,
+    QuoteConfirmationRequired,
+)
 from app.providers.cbr import CBRRateAdapter
-from app.providers.moex import MoexBondDataProvider
+from app.providers.moex import MoexBondDataProvider, MoexQuote
 from app.providers.moex_http import MoexClient
 from app.services.calculation import CalculationService, TradeRequest
 from app.services.fx_cache import DailyFXService
@@ -104,6 +110,50 @@ async def count(sessions, model):
         return await session.scalar(select(func.count()).select_from(model))
 
 
+async def test_older_snapshot_requires_confirmation_and_refreshes_after_fifteen_minutes(
+    daily_db, cached_services, monkeypatch
+):
+    sessions, _, user_id, _ = daily_db
+    service, market, _, _, _, clock = cached_services
+    current = await market.provider.get_bond(RUB_ISIN)
+    older_day = DAY - timedelta(days=2)
+    historical = replace(
+        current,
+        quote_as_of_date=older_day,
+        risk_as_of_date=older_day,
+        settlement_date=older_day,
+        accrued_as_of_date=older_day,
+    )
+    calls = []
+
+    async def best_quote(isin, market_date):
+        calls.append((isin, market_date))
+        return (
+            MoexQuote(historical, 2, "no_trade")
+            if len(calls) == 1
+            else MoexQuote(replace(current, fetched_at=clock()), 0)
+        )
+
+    monkeypatch.setattr(market.provider, "get_best_quote", best_quote)
+    trades = [TradeRequest(uuid.uuid4(), RUB_ISIN, 1)]
+    with pytest.raises(QuoteConfirmationRequired) as confirmation:
+        await service.calculate(user_id, trades)
+    assert await count(sessions, Calculation) == 0
+    assert await count(sessions, CalculationTrade) == 0
+    snapshot_id = uuid.UUID(confirmation.value.quotes[0]["snapshot_id"])
+    accepted = await service.calculate(user_id, trades, confirmed_quote_ids={snapshot_id})
+    assert accepted.trades[0].snapshot_id == snapshot_id
+    assert len(calls) == 1
+    async with UnitOfWork(sessions) as uow:
+        saved = await uow.calculations.get_for_user(accepted.id, user_id)
+        assert saved.market_date == DAY
+        assert saved.warnings[0]["quote_date"] == older_day.isoformat()
+    clock.value += timedelta(minutes=15)
+    refreshed = await service.calculate(user_id, trades)
+    assert refreshed.trades[0].snapshot_id != snapshot_id
+    assert len(calls) == 2
+
+
 async def test_calculation_reuses_bond_and_daily_fx_and_preserves_history(
     daily_db, cached_services
 ):
@@ -135,7 +185,7 @@ async def test_calculation_reuses_bond_and_daily_fx_and_preserves_history(
     async with UnitOfWork(sessions) as uow:
         history = await uow.calculations.get_for_user(first.id, user_id)
         assert history.market_date == DAY
-        assert history.data_policy_version == "moex-daily-v2"
+        assert history.data_policy_version == "moex-freshness-v3"
         assert all(t.fx_snapshot_id and t.snapshot_id for t in history.trades)
         assert history.trades[1].snapshot.settlement_date == DAY
         assert history.trades[1].fx_snapshot.batch_id is not None
@@ -206,7 +256,7 @@ async def test_unknown_currency_does_not_reload_ready_batch(daily_db, cached_ser
 async def test_failed_second_instrument_leaves_no_partial_calculation(daily_db, cached_services):
     sessions, _, user_id, _ = daily_db
     service, _, _, _, _, _ = cached_services
-    with pytest.raises(InstrumentNotFoundError):
+    with pytest.raises(PortfolioMarketDataError) as failure:
         await service.calculate(
             user_id,
             [
@@ -214,6 +264,7 @@ async def test_failed_second_instrument_leaves_no_partial_calculation(daily_db, 
                 TradeRequest(uuid.uuid4(), "XS0157815647", 1),
             ],
         )
+    assert isinstance(failure.value.errors["XS0157815647"], InstrumentNotFoundError)
     assert await count(sessions, Calculation) == 0
     assert await count(sessions, CalculationTrade) == 0
 

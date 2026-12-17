@@ -5,10 +5,12 @@ from fastapi import APIRouter, Depends
 
 from app.api.deps import CurrentSession, get_market_data_service
 from app.config import get_settings
+from app.domain.errors import InstrumentNotFoundError, MarketDataError
 from app.domain.isin import validate_isin
 from app.providers.csv import CsvBondDataProvider
 from app.providers.factory import build_bond_provider
 from app.services.market_data import MOSCOW
+from app.services.moex_cache import MoexMarketDataService
 
 router = APIRouter(prefix="/api/instruments", tags=["instruments"])
 
@@ -45,10 +47,18 @@ async def instrument(
     market: Annotated[object, Depends(get_market_data_service)],
 ) -> dict[str, object]:
     isin = validate_isin(isin)
-    snapshots = await market.resolve_snapshots(
-        [isin],
-        calculation_date=datetime.now(UTC).astimezone(MOSCOW).date(),
-    )
+    try:
+        snapshots = await market.resolve_snapshots(
+            [isin],
+            calculation_date=datetime.now(UTC).astimezone(MOSCOW).date(),
+        )
+    except InstrumentNotFoundError:
+        raise
+    except MarketDataError as error:
+        if not isinstance(market, MoexMarketDataService):
+            raise
+        card = await market.provider.get_instrument(isin)
+        return {**card, "calculation_issue": str(error)}
     row = snapshots[isin]
     return {
         "isin": row.isin,
@@ -58,7 +68,11 @@ async def instrument(
         "issue_name": row.issue_name,
         "issuer_name": row.issuer_name,
         "currency": row.currency,
+        "settlement_currency": row.settlement_currency,
         "coupon_type": row.coupon_type,
         "quote_as_of_date": row.quote_as_of_date.isoformat(),
+        "quote_lag_sessions": row.quote_lag_sessions,
+        "offer_date_used": row.offer_date_used.isoformat() if row.offer_date_used else None,
+        "calculation_issue": None,
         "default_quantity": 1,
     }

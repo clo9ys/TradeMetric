@@ -11,6 +11,7 @@ from app.domain.errors import (
     FXRateUnavailableError,
     IncompleteMarketDataError,
     InvalidCalculationError,
+    QuoteConfirmationRequired,
 )
 from app.domain.isin import validate_isin
 from app.domain.market_data import NormalizedBondData
@@ -138,6 +139,7 @@ class CalculationService:
         trades: Sequence[TradeRequest],
         *,
         last_trading_date: date | None = None,
+        confirmed_quote_ids: set[uuid.UUID] | None = None,
     ) -> CalculationResult:
         """Проверяет строки, получает снимки и курсы, считает и сохраняет результат"""
 
@@ -179,6 +181,21 @@ class CalculationService:
             last_trading_date=last_trading_date,
         )
         bonds = {isin: snapshot_to_data(snapshot) for isin, snapshot in prepared.snapshots.items()}
+        warnings = [
+            {
+                "isin": isin,
+                "snapshot_id": str(snapshot.id),
+                "quote_date": snapshot.quote_as_of_date.isoformat(),
+                "lag": snapshot.quote_lag_sessions,
+                "reason": snapshot.quote_fallback_reason or "previous_session",
+            }
+            for isin, snapshot in prepared.snapshots.items()
+            if snapshot.source == "moex" and snapshot.quote_as_of_date < calculation_date
+        ]
+        older = [warning for warning in warnings if (warning["lag"] or 0) >= 2]
+        confirmed = {str(value) for value in (confirmed_quote_ids or set())}
+        if any(warning["snapshot_id"] not in confirmed for warning in older):
+            raise QuoteConfirmationRequired(older)
         fx_rates: dict[str, FXRate] = {}
         fx_snapshots: dict[str, FXRateSnapshot] = {}
         for currency in dict.fromkeys(bond.currency for bond in bonds.values()):
@@ -226,11 +243,12 @@ class CalculationService:
             requested_at=requested_at,
             calculated_at=calculated_at,
             methodology_version="dv01-python-v1",
-            data_policy_version="moex-daily-v2"
+            data_policy_version="moex-freshness-v3"
             if any(b.source is MarketDataSource.MOEX for b in bonds.values())
             else "last-trading-day-v1",
-            market_date=next(iter(bonds.values())).quote_as_of_date,
-            warnings=[],
+            market_date=next(iter(prepared.snapshots.values())).market_reference_date
+            or next(iter(bonds.values())).quote_as_of_date,
+            warnings=warnings,
         )
 
         async with self._uow as uow:

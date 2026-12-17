@@ -14,8 +14,20 @@ class InvalidCalculationError(DomainError):
     """Набор строк расчёта некорректен"""
 
 
+class QuoteConfirmationRequired(DomainError):
+    def __init__(self, quotes: list[dict[str, object]]):
+        super().__init__("Проверьте даты котировок перед сохранением расчёта")
+        self.quotes = quotes
+
+
 class MarketDataError(DomainError):
     """Не удалось получить пригодные рыночные данные"""
+
+
+class PortfolioMarketDataError(MarketDataError):
+    def __init__(self, errors: dict[str, MarketDataError]):
+        super().__init__("Для части позиций расчёт недоступен. Проверьте сообщения в строках.")
+        self.errors = errors
 
 
 class InstrumentNotFoundError(MarketDataError):

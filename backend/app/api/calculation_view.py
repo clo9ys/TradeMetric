@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from app.db.models import Calculation, InstrumentSnapshot
+from app.services.market_data import MOSCOW
 
 
 def _dirty_price(snapshot: InstrumentSnapshot) -> str | None:
@@ -24,6 +25,8 @@ def calculation_view(calculation: Calculation) -> dict[str, object]:
         "calculation_id": str(calculation.id),
         "calculated_at": calculation.calculated_at.isoformat(),
         "market_date": calculation.market_date.isoformat() if calculation.market_date else None,
+        "valuation_date": calculation.requested_at.astimezone(MOSCOW).date().isoformat(),
+        "warnings": calculation.warnings or [],
         "source": next(iter(sources)) if len(sources) == 1 else "mixed",
         "currency": "RUB",
         "total_dv01_rub": str(sum((trade.dv01 for trade in calculation.trades), Decimal(0))),
@@ -41,6 +44,8 @@ def calculation_view(calculation: Calculation) -> dict[str, object]:
                 "snapshot_id": str(trade.snapshot_id),
                 "fx_snapshot_id": str(trade.fx_snapshot_id) if trade.fx_snapshot_id else None,
                 "quote_as_of_date": trade.snapshot.quote_as_of_date.isoformat(),
+                "quote_source": trade.snapshot.quote_source,
+                "quote_lag_sessions": trade.snapshot.quote_lag_sessions,
                 "quote_kind": trade.snapshot.quote_kind,
                 "quote_value": str(trade.snapshot.quote_value),
                 "price_type": trade.snapshot.price_type,
@@ -65,6 +70,10 @@ def calculation_view(calculation: Calculation) -> dict[str, object]:
                 if trade.snapshot.settlement_date
                 else None,
                 "board_id": trade.snapshot.board_id,
+                "settlement_currency": trade.snapshot.settlement_currency,
+                "offer_date_used": trade.snapshot.offer_date_used.isoformat()
+                if trade.snapshot.offer_date_used
+                else None,
                 "quantity": trade.quantity,
                 "fair_value_rub": str(trade.current_fair_value),
                 "dv01_rub": str(trade.dv01),
