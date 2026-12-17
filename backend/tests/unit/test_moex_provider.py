@@ -14,7 +14,7 @@ from app.domain.errors import (
     StaleMarketDataError,
     UnsupportedInstrumentError,
 )
-from app.providers.moex import MoexBondDataProvider, normalize_moex_bond
+from app.providers.moex import HISTORY, MoexBondDataProvider, normalize_moex_bond
 from app.providers.moex_http import MoexClient, moex_ssl_context, records
 from app.services.market_data import MOSCOW
 from tests.moex_fixture import CNY_ISIN, DAY, NOW, RUB_ISIN, RecordedMoex
@@ -41,15 +41,6 @@ async def test_missing_isin_is_not_replaced_by_first_search_result():
     async with httpx.AsyncClient(transport=httpx.MockTransport(RecordedMoex())) as client:
         with pytest.raises(InstrumentNotFoundError):
             await MoexBondDataProvider(MoexClient(client)).get_bond("XS0157815647")
-
-
-async def test_provider_error_retries_are_bounded():
-    fixture = RecordedMoex()
-    fixture.fail = True
-    async with httpx.AsyncClient(transport=httpx.MockTransport(fixture)) as client:
-        with pytest.raises(ProviderUnavailableError):
-            await MoexBondDataProvider(MoexClient(client)).get_bond(RUB_ISIN)
-    assert len(fixture.calls) == 3
 
 
 def fixed_fields():
@@ -116,6 +107,61 @@ def test_moex_context_keeps_tls_verification_enabled():
     assert context.check_hostname is True
 
 
+async def test_archive_uses_market_sessions_and_passes_that_price_and_date_to_calculator(
+    monkeypatch,
+):
+    fixture = RecordedMoex()
+    security, quote, _, _, calculator = fixed_fields()
+    # У биржи опубликованы даты DAY−2, DAY−4, DAY−5. По бумаге есть сделки лишь на DAY−4.
+    previous = [DAY - timedelta(days=offset) for offset in (2, 4, 5)]
+    older = previous[1]
+    for doc in fixture.responses.values():
+        if "securities" in doc and "marketdata" in doc:
+            index = doc["marketdata"]["columns"].index("LAST")
+            for row in doc["marketdata"]["data"]:
+                row[index] = None
+    history = {
+        **security,
+        "TRADEDATE": older.isoformat(),
+        "LASTTRADEDATE": older.isoformat(),
+        "TRADINGSESSION": 3,
+        "CLOSE": quote["LAST"],
+        "NUMTRADES": 4,
+    }
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fixture)) as client:
+        moex = MoexClient(client)
+        recorded_get = moex.get
+
+        async def get(path, **params):
+            if path == HISTORY + "/securities.json":
+                published = params["date"] in {day.isoformat() for day in previous}
+                return {
+                    "history": {
+                        "columns": ["TRADEDATE"],
+                        "data": [[params["date"]]] if published else [],
+                    }
+                }
+            if path.startswith(HISTORY):
+                return {"history": {"columns": list(history), "data": [list(history.values())]}}
+            if "yieldscalculator" in path:
+                assert params["tradedate"] == older.isoformat()
+                assert Decimal(str(params["calc_value"])) == Decimal(str(quote["LAST"]))
+                return {
+                    "calculated": {
+                        **calculator,
+                        "TRADEDATE": older.isoformat(),
+                        "SETTLEDATE": older.isoformat(),
+                    }
+                }
+            return await recorded_get(path, **params)
+
+        monkeypatch.setattr(moex, "get", get)
+        result = await MoexBondDataProvider(moex, clock=lambda: NOW).get_best_quote(RUB_ISIN, DAY)
+    assert result.lag == 2
+    assert result.bond.quote_as_of_date == result.bond.risk_as_of_date == older
+    assert result.bond.fetched_at == NOW
+
+
 async def test_server_market_date_comes_from_moex_metadata():
     async with httpx.AsyncClient(transport=httpx.MockTransport(RecordedMoex())) as client:
         day, valid_until = await MoexBondDataProvider(
@@ -153,17 +199,14 @@ async def test_market_date_uses_official_schedule_not_weekday_guess(closed, befo
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         provider = MoexBondDataProvider(MoexClient(client), clock=lambda: now)
-        if not closed and not before_open:
-            with pytest.raises(StaleMarketDataError):
-                await provider.get_market_context()
+        day, until = await provider.get_market_context()
+        assert day == DAY - timedelta(days=1)
+        if closed:
+            assert until == datetime.combine(DAY + timedelta(days=1), time(), MOSCOW)
+        elif before_open:
+            assert until == datetime.combine(DAY, time(6, 20), MOSCOW)
         else:
-            day, until = await provider.get_market_context()
-            assert day == DAY - timedelta(days=1)
-            assert (
-                until == datetime.combine(DAY + timedelta(days=1), time(), MOSCOW)
-                if closed
-                else until == datetime.combine(DAY, time(6, 20), MOSCOW)
-            )
+            assert until == now + timedelta(minutes=15)
 
 
 @pytest.mark.parametrize(

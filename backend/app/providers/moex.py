@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -15,6 +16,18 @@ from app.providers.moex_http import MoexClient, records
 from app.services.market_data import MOSCOW
 
 MARKET = "/engines/stock/markets/bonds/securities"
+HISTORY = "/history/engines/stock/markets/bonds"
+MAX_QUOTE_LAG = 3
+QUOTE_RECHECK = timedelta(minutes=15)
+FIXED_COUPON = "Фиксированный с известными купонами"
+SUPPORTED_BOARDS = frozenset({"TQOB", "TQCB", "TQOY", "TQOD", "TQUD", "TQYD"})
+
+
+@dataclass(frozen=True, slots=True)
+class MoexQuote:
+    bond: NormalizedBondData
+    lag: int
+    fallback_reason: str | None = None
 
 
 def currency_code(value: str) -> str:
@@ -40,6 +53,7 @@ def normalize_moex_bond(
     trade_date: date,
     fetched_at: datetime,
     calculated: dict | None = None,
+    historical: bool = False,
 ) -> NormalizedBondData:
     """Одинаковая нормализация для прямого адаптера и экспорта CSV."""
     isin = validate_isin(security["ISIN"])
@@ -48,7 +62,8 @@ def normalize_moex_bond(
     if quote.get("SECID") != security["SECID"] or quote.get("BOARDID") != security["BOARDID"]:
         raise IncompleteMarketDataError("MOEX: котировка другого инструмента или режима торгов")
     if (
-        date.fromisoformat(quote["SYSTIME"][:10]) != trade_date
+        date.fromisoformat(quote["TRADEDATE"] if historical else quote["SYSTIME"][:10])
+        != trade_date
         or not quote.get("NUMTRADES")
         or quote["NUMTRADES"] <= 0
     ):
@@ -61,10 +76,14 @@ def normalize_moex_bond(
         raise IncompleteMarketDataError("MOEX: неизвестна частота купонов")
     frequency = int(frequency_decimal)
     floating = "плавающим" in str(security.get("BONDTYPE", "")).lower()
-    fixed = security.get("COUPON_DETAILS") == "Фиксированный с известными купонами"
+    fixed = security.get("COUPON_DETAILS") == FIXED_COUPON
     if not floating and not fixed:
-        raise UnsupportedInstrumentError("Поддерживаются floating и fixed с известными купонами")
-    clean_percent = number(quote.get("LAST"), "LAST")
+        coupon_details = security.get("COUPON_DETAILS") or security.get("BONDTYPE")
+        raise UnsupportedInstrumentError(
+            f"Тип купона «{coupon_details or 'не указан'}» не поддерживается"
+        )
+    price_field = "CLOSE" if historical else "LAST"
+    clean_percent = number(quote.get(price_field), price_field)
     if clean_percent <= 0:
         raise IncompleteMarketDataError("MOEX: нет положительной цены последней сделки")
     duration = convexity = risk_date = None
@@ -73,9 +92,9 @@ def normalize_moex_bond(
             security.get("FACEVALUEONSETTLEDATE") or security.get("FACEVALUE"), "FACEVALUE"
         )
         accrued = number(security.get("ACCRUEDINT"), "ACCRUEDINT")
-        settlement = date.fromisoformat(security["SETTLEDATE"])
+        settlement = None if historical else date.fromisoformat(security["SETTLEDATE"])
         price = nominal * clean_percent / Decimal(100) + accrued
-        method = "LAST percent + ACCRUEDINT"
+        method = "history CLOSE + ACCINT" if historical else "LAST percent + ACCRUEDINT"
     else:
         if not calculated:
             raise IncompleteMarketDataError("MOEX: нет ответа калькулятора для fixed")
@@ -84,12 +103,14 @@ def normalize_moex_bond(
             or currency_code(calculated.get("FACEUNIT", "")) != currency
             or currency_code(calculated.get("COUPONCURRENCYID", "")) != currency
             or calculated.get("TRADEDATE") != trade_date.isoformat()
-            or calculated.get("SELLTYPE") != "MATDATE"
-            or calculated.get("OFFERDATE")
             or calculated.get("MATDATE") != security.get("MATDATE")
         ):
+            raise IncompleteMarketDataError(
+                "MOEX: калькулятор вернул другую дату или параметры выпуска"
+            )
+        if calculated.get("SELLTYPE") != "MATDATE" or calculated.get("OFFERDATE"):
             raise UnsupportedInstrumentError(
-                "MOEX: несогласованные параметры fixed или расчёт к оферте"
+                "У бумаги есть оферта, её условия не удалось подтвердить"
             )
         nominal = number(calculated.get("FACEVALUE"), "FACEVALUE")
         accrued = number(calculated.get("ACCINT"), "ACCINT")
@@ -103,11 +124,12 @@ def normalize_moex_bond(
         ):
             raise IncompleteMarketDataError("MOEX: калькулятор использовал другую цену или номинал")
         settlement = date.fromisoformat(calculated["SETTLEDATE"])
+        risk_date = trade_date
+        origin = "history CLOSE" if historical else "LAST"
         duration = number(calculated.get("MODIFIEDDURATION"), "MODIFIEDDURATION")
         convexity = number(calculated.get("CONVEXITY"), "CONVEXITY")
-        risk_date = trade_date
-        method = "yieldscalculator BY_PRICE_TO_MATURITY"
-    if settlement < trade_date:
+        method = f"{origin} + yieldscalculator BY_PRICE_TO_MATURITY"
+    if settlement is not None and settlement < trade_date:
         raise IncompleteMarketDataError("MOEX: дата расчётов раньше котировки")
     return NormalizedBondData(
         isin=isin,
@@ -117,7 +139,7 @@ def normalize_moex_bond(
         quote_kind=QuoteKind.AMOUNT,
         quote_value=price,
         price_type=PriceType.DIRTY,
-        quote_source=f"MOEX ISS {security['BOARDID']}; {method}; settlement={settlement}",
+        quote_source=f"MOEX ISS {security['BOARDID']}; {method}",
         quote_as_of_date=trade_date,
         fetched_at=fetched_at,
         coupon_type=CouponType.FLOATING if floating else CouponType.FIXED,
@@ -126,8 +148,9 @@ def normalize_moex_bond(
         convexity=convexity,
         risk_as_of_date=risk_date,
         accrued_per_bond=accrued,
-        accrued_as_of_date=settlement,
+        accrued_as_of_date=settlement or trade_date,
         settlement_date=settlement,
+        settlement_currency=currency,
         board_id=security["BOARDID"],
         provider_instrument_id=security["SECID"],
         issue_name=security.get("SECNAME"),
@@ -139,6 +162,33 @@ class MoexBondDataProvider:
     def __init__(self, http: MoexClient, *, clock: Callable[[], datetime] | None = None) -> None:
         self.http = http
         self.clock = clock or (lambda: datetime.now(UTC))
+        self._previous_dates: dict[date, list[date]] = {}
+        self._cards: dict[str, tuple[dict, dict]] = {}
+
+    async def _load_card(self, isin: str) -> tuple[dict, dict]:
+        if isin not in self._cards:
+            search = await self.http.get("/securities.json", q=isin, **{"iss.only": "securities"})
+            match = next((r for r in records(search, "securities") if r.get("isin") == isin), None)
+            if match is None:
+                raise InstrumentNotFoundError(f"MOEX не нашла ISIN {isin}")
+            card = await self.http.get(f"/securities/{match['secid']}.json")
+            description = {r["name"]: r["value"] for r in records(card, "description")}
+            if description.get("ISIN") != isin:
+                raise IncompleteMarketDataError("MOEX вернула карточку другого инструмента")
+            self._cards[isin] = (match, description)
+        return self._cards[isin]
+
+    async def get_instrument(self, isin: str) -> dict[str, object]:
+        match, description = await self._load_card(validate_isin(isin))
+        currency = description.get("FACEUNIT")
+        return {
+            "isin": isin,
+            "source": "moex",
+            "issue_name": description.get("NAME") or match.get("name") or match.get("shortname"),
+            "issuer_name": match.get("emitent_title"),
+            "currency": currency_code(currency) if currency else None,
+            "default_quantity": 1,
+        }
 
     async def get_market_context(self) -> tuple[date, datetime]:
         try:
@@ -171,67 +221,207 @@ class MoexBondDataProvider:
                 if not day.get("start_time"):
                     raise StaleMarketDataError("MOEX: неизвестно время начала торгов")
                 start = datetime.combine(now.date(), time.fromisoformat(day["start_time"]), MOSCOW)
-                if now >= start:
-                    raise StaleMarketDataError("MOEX ещё не подтвердила данные сегодняшних торгов")
-                valid_until = start
+                valid_until = start if now < start else min(valid_until, now + QUOTE_RECHECK)
         return trade_date, valid_until
 
     async def get_bond(self, isin: str) -> NormalizedBondData:
         isin = validate_isin(isin)
         try:
-            return await self._get_bond(isin)
+            return (await self._get_bond(isin)).bond
         except (KeyError, IndexError, TypeError, ValueError) as error:
             raise IncompleteMarketDataError(f"MOEX вернула неполные данные для {isin}") from error
 
-    async def _get_bond(self, isin: str) -> NormalizedBondData:
-        isin = validate_isin(isin)
-        found = await self.http.get("/securities.json", q=isin, **{"iss.only": "securities"})
-        matches = [r for r in records(found, "securities") if r.get("isin") == isin]
-        if not matches:
-            raise InstrumentNotFoundError(f"MOEX не нашла ISIN {isin}")
-        secid = matches[0]["secid"]
-        card = await self.http.get(f"/securities/{secid}.json")
-        description = {r["name"]: r["value"] for r in records(card, "description")}
+    async def get_best_quote(self, isin: str, market_date: date) -> MoexQuote:
+        try:
+            return await self._get_bond(validate_isin(isin), market_date)
+        except (KeyError, IndexError, TypeError, ValueError) as error:
+            raise IncompleteMarketDataError(f"MOEX вернула неполные данные для {isin}") from error
+
+    async def _completed_dates(self, before: date) -> list[date]:
+        if before in self._previous_dates:
+            return self._previous_dates[before]
+        dates = []
+        for offset in range(1, 22):
+            day = before - timedelta(days=offset)
+            document = await self.http.get(
+                HISTORY + "/securities.json",
+                date=day.isoformat(),
+                limit=1,
+                **{"iss.only": "history", "history.columns": "TRADEDATE"},
+            )
+            if any(row["TRADEDATE"] == day.isoformat() for row in records(document, "history")):
+                dates.append(day)
+                if len(dates) == MAX_QUOTE_LAG:
+                    break
+        self._previous_dates[before] = dates
+        return dates
+
+    async def _with_price(
+        self,
+        security,
+        quote,
+        description,
+        issuer,
+        trade_date,
+        *,
+        historical=False,
+    ):
+        calculated = None
+        if security.get("COUPON_DETAILS") == FIXED_COUPON:
+            result = await self.http.get(
+                "/apps/bondization/yieldscalculator",
+                secid=security["SECID"],
+                tradedate=trade_date.isoformat(),
+                calc_method="BY_PRICE_TO_MATURITY",
+                calc_value=quote["CLOSE" if historical else "LAST"],
+            )
+            calculated = result.get("calculated")
+        return normalize_moex_bond(
+            security,
+            quote,
+            description,
+            issuer,
+            trade_date=trade_date,
+            fetched_at=self.clock(),
+            calculated=calculated,
+            historical=historical,
+        )
+
+    async def _get_bond(self, isin: str, market_date: date | None = None) -> MoexQuote:
+        issuer, description = await self._load_card(isin)
+        if "структурн" in str(description.get("BOND_TYPE", "")).lower():
+            raise UnsupportedInstrumentError(
+                "Структурная облигация: для DV01 нужна модель выплат по условиям выпуска"
+            )
+        secid = issuer["secid"]
         doc = await self.http.get(f"{MARKET}/{secid}.json")
         trade_date = date.fromisoformat(records(doc, "dataversion")[0]["trade_date"])
+        reference_date = market_date or trade_date
         quotes = {r["BOARDID"]: r for r in records(doc, "marketdata")}
+        boards = [s for s in records(doc, "securities") if s.get("ISIN") == isin]
+        supported = [s for s in boards if s["BOARDID"] in SUPPORTED_BOARDS]
         candidates = [
-            s
-            for s in records(doc, "securities")
-            if s.get("ISIN") == isin
-            and s["BOARDID"] in ("TQOB", "TQCB", "TQOY")
-            and currency_code(s["FACEUNIT"]) == currency_code(s["CURRENCYID"])
+            s for s in supported if currency_code(s["FACEUNIT"]) == currency_code(s["CURRENCYID"])
         ]
         candidates.sort(
             key=lambda s: number(quotes.get(s["BOARDID"], {}).get("VALTODAY") or 0, "VALTODAY"),
             reverse=True,
         )
-        for security in candidates:
+        if not candidates:
+            if supported:
+                raise UnsupportedInstrumentError(
+                    "Валюта номинала отличается от валюты расчётов в доступных режимах"
+                )
+            raise UnsupportedInstrumentError(
+                "MOEX не вернула данные в поддерживаемых биржевых режимах"
+            )
+
+        current_error = None
+        for security in candidates if trade_date == reference_date else ():
             quote = quotes.get(security["BOARDID"], {})
             if quote.get("LAST") is None or not quote.get("NUMTRADES"):
                 continue
-            calculated = None
-            if security.get("COUPON_DETAILS") == "Фиксированный с известными купонами":
-                result = await self.http.get(
-                    "/apps/bondization/yieldscalculator",
-                    secid=secid,
-                    tradedate=trade_date.isoformat(),
-                    calc_method="BY_PRICE_TO_MATURITY",
-                    calc_value=quote["LAST"],
-                )
-                calculated = result.get("calculated")
             try:
-                return normalize_moex_bond(
-                    security,
-                    quote,
-                    description,
-                    matches[0],
-                    trade_date=trade_date,
-                    fetched_at=self.clock(),
-                    calculated=calculated,
+                return MoexQuote(
+                    await self._with_price(
+                        security,
+                        quote,
+                        description,
+                        issuer,
+                        trade_date,
+                    ),
+                    0,
                 )
-            except (KeyError, TypeError, ValueError) as error:
-                raise IncompleteMarketDataError(f"MOEX: неполные данные для {isin}") from error
+            except (
+                IncompleteMarketDataError,
+                StaleMarketDataError,
+                UnsupportedInstrumentError,
+                KeyError,
+                TypeError,
+                ValueError,
+            ) as error:
+                current_error = error
+
+        if market_date is not None:
+            reason = "incomplete" if current_error else "no_trade"
+            previous = await self._completed_dates(reference_date)
+            days = [reference_date, *previous]
+            by_board = {security["BOARDID"]: security for security in candidates}
+            history = await self.http.get(
+                HISTORY + f"/securities/{secid}.json",
+                **{
+                    "from": days[-1].isoformat(),
+                    "till": reference_date.isoformat(),
+                    "iss.only": "history",
+                },
+            )
+            rows = records(history, "history")
+            for lag, day in enumerate(days):
+                for board, current in by_board.items():
+                    daily = next(
+                        (
+                            r
+                            for r in rows
+                            if r.get("BOARDID") == board
+                            and r.get("TRADINGSESSION") == 3
+                            and r.get("SECID") == secid
+                            and r.get("TRADEDATE") == day.isoformat()
+                            and r.get("LASTTRADEDATE") == day.isoformat()
+                            and r.get("CLOSE") is not None
+                            and (r.get("NUMTRADES") or 0) > 0
+                        ),
+                        None,
+                    )
+                    if daily is None:
+                        continue
+                    security = {
+                        **current,
+                        **daily,
+                        "FACEVALUEONSETTLEDATE": None,
+                        "ACCRUEDINT": daily.get("ACCINT"),
+                    }
+                    try:
+                        if (
+                            currency_code(daily["FACEUNIT"]) != currency_code(current["FACEUNIT"])
+                            or number(daily["FACEVALUE"], "FACEVALUE")
+                            != number(current["FACEVALUE"], "FACEVALUE")
+                            or daily["MATDATE"] != current["MATDATE"]
+                            or date.fromisoformat(daily["MATDATE"])
+                            <= self.clock().astimezone(MOSCOW).date()
+                        ):
+                            continue
+                        bond = await self._with_price(
+                            security,
+                            daily,
+                            description,
+                            issuer,
+                            day,
+                            historical=True,
+                        )
+                        return MoexQuote(bond, lag, reason)
+                    except (
+                        IncompleteMarketDataError,
+                        StaleMarketDataError,
+                        UnsupportedInstrumentError,
+                        KeyError,
+                        TypeError,
+                        ValueError,
+                    ) as error:
+                        current_error = error
+            if current_error:
+                raise IncompleteMarketDataError(
+                    f"{isin}: неполные данные для расчёта ({current_error})"
+                )
+            if len(supported) > len(candidates):
+                raise IncompleteMarketDataError(
+                    "Нет пригодной цены за четыре торговые даты в поддерживаемых режимах. "
+                    "В остальных режимах сочетание валют номинала и расчётов не поддерживается"
+                )
+            raise IncompleteMarketDataError(
+                "Нет пригодной цены сделки за четыре проверяемые торговые даты"
+            )
+        if current_error:
+            raise current_error
         raise IncompleteMarketDataError(
             f"MOEX: нет пригодной котировки в поддерживаемом режиме для {isin}"
         )
