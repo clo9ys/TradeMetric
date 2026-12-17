@@ -47,7 +47,6 @@ export function TradeDetails({ result, trade, index, onClose }: Props) {
     <div className="detail-summary"><span>Данные выбранного расчёта</span><span>{result.calculated_at ? calculationTime(result.calculated_at) + ' МСК' : 'Время расчёта не передано'}</span></div>
     <div className="detail-tabs" role="group" aria-label="Раздел подробностей"><button type="button" aria-pressed={tab === 'calculation'} onClick={() => setTab('calculation')}>Расчёт сделки</button><button type="button" aria-pressed={tab === 'instrument'} onClick={() => setTab('instrument')}>О бумаге</button></div>
     {trade.quote_as_of_date && <p className="detail-note">Котировка за {displayDate(trade.quote_as_of_date)}{trade.quote_lag_sessions ? ` · T−${trade.quote_lag_sessions}` : ''}</p>}
-    {trade.offer_date_used && <p className="detail-note">DV01 к оферте {displayDate(trade.offer_date_used)}. Использованы выплаты до даты выкупа и опубликованная цена выкупа</p>}
     {tab === 'calculation' ? <section className="detail-content" aria-label="Расчёт сделки">
       <div className="detail-outcome"><span>DV01 сделки</span><strong>{money(trade.dv01_rub, 6)}</strong><p>Изменение стоимости при сдвиге ставки на +1 базисный пункт по используемой методике.</p></div>
       {display.currency !== 'RUB' && <p className="detail-note">{display.error || (display.loading ? 'Загружаем курс…' : `Перевод из RUB: делим на ${display.rate} RUB за 1 ${display.currency}. Банк России, дата действия ${display.document?.effective_date}`)}</p>}

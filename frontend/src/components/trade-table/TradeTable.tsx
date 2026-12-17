@@ -1,4 +1,3 @@
-import { displayDate } from '../../utils/dates';
 import { TrashIcon } from '../icons/Icons';
 import type { BondInstrument, TradeRow, TradeRowError } from '../../types/session';
 import './TradeTable.css';
@@ -27,7 +26,6 @@ export function TradeTable({ rows, readOnly = false, onChange, onRemove, instrum
           errors[row.id]?.calculation && `calculation-error-${row.id}`,
         ].filter(Boolean).join(' ') || undefined} className="trade-input isin-input" placeholder="Введите ISIN" value={row.isin} maxLength={12} autoComplete="off" spellCheck={false} readOnly={readOnly} onBlur={() => onFieldBlur?.(row.id, 'isin')} onChange={event => onChange?.(row.id, 'isin', event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />{errors[row.id]?.isin && <small className="trade-field-error" id={`isin-error-${row.id}`}>{errors[row.id].isin}</small>}
           {errors[row.id]?.calculation && <small className="trade-field-error" id={`calculation-error-${row.id}`}>{errors[row.id].calculation}</small>}
-          {instruments[row.isin]?.offer_date_used && <small className="result-issuer">DV01 к оферте {displayDate(instruments[row.isin].offer_date_used!)}</small>}
         </td>
         <td data-label="Наименование"><div className={`empty-field${instruments[row.isin]?.issue_name ? ' filled-field' : ''}`}>{instruments[row.isin] ? instrumentName(instruments[row.isin].issue_name ?? undefined) : '—'}</div></td>
         <td data-label="Валюта"><div className={`empty-field${instruments[row.isin]?.currency ? ' filled-field' : ''}`}>{instruments[row.isin]?.currency ?? '—'}</div>

@@ -165,7 +165,6 @@ export function NewSessionPage({ onCalculated }: { onCalculated: (id: string, na
         isin: trade.isin, issue_name: trade.issue_name ?? '', issuer_name: trade.issuer_name ?? '',
         currency: trade.currency ?? '', coupon_type: trade.coupon_type, default_quantity: 1,
         settlement_currency: trade.settlement_currency,
-        offer_date_used: trade.offer_date_used,
       }])) }));
       setResult(data);
       onCalculated(data.calculation_id, name);

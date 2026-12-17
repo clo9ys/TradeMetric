@@ -25,7 +25,6 @@ export interface BondInstrument {
   default_quantity: number;
   quote_as_of_date?: string;
   calculation_issue?: string | null;
-  offer_date_used?: string | null;
 }
 
 export interface CalculationResult {
@@ -59,7 +58,6 @@ export interface CalculationTrade {
   fx_snapshot_id?: string | null;
   quote_as_of_date?: string;
   settlement_date?: string | null;
-  offer_date_used?: string | null;
   board_id?: string | null;
   fx_rate_rub?: string | null;
   fx_effective_date?: string | null;
