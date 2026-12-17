@@ -14,6 +14,7 @@ from app.domain.errors import (
 from app.domain.isin import validate_isin
 from app.domain.market_data import NormalizedBondData
 from app.providers.moex_http import MoexClient, records
+from app.providers.moex_rus30 import RUS30_ISIN, normalize_rus30
 from app.services.market_data import MOSCOW
 
 MARKET = "/engines/stock/markets/bonds/securities"
@@ -23,7 +24,7 @@ QUOTE_RECHECK = timedelta(minutes=15)
 FIXED_COUPON = "Фиксированный с известными купонами"
 UNKNOWN_FIXED_COUPON = "Фиксированный с неизвестными купонами"
 CANCELED_OFFER_TYPES = frozenset({"Оферта (отменена)", "Оферта (не состоялось)"})
-SUPPORTED_BOARDS = frozenset({"TQOB", "TQCB", "TQOY", "TQOD", "TQUD", "TQYD"})
+SUPPORTED_BOARDS = frozenset({"TQOB", "TQCB", "TQOY", "TQOD", "TQOE", "TQUD", "TQYD"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +42,14 @@ class CashflowValuation:
 
 def currency_code(value: str) -> str:
     return "RUB" if value == "SUR" else value
+
+
+def usd_bond_on_ruble_board(security: dict) -> bool:
+    return (
+        security.get("BOARDID") == "TQCB"
+        and security.get("FACEUNIT") == "USD"
+        and currency_code(security.get("CURRENCYID", "")) == "RUB"
+    )
 
 
 def number(value: object, field: str) -> Decimal:
@@ -286,7 +295,27 @@ class MoexBondDataProvider:
         trade_date,
         *,
         historical=False,
+        usd_reference=None,
     ):
+        if security["ISIN"] == RUS30_ISIN and security["BOARDID"] in {"TQCB", "TQOD"}:
+            return normalize_rus30(
+                security,
+                quote,
+                issuer,
+                trade_date,
+                self.clock(),
+                historical=historical,
+            )
+        if usd_bond_on_ruble_board(security):
+            return await self._normalize_usd_bond_on_ruble_board(
+                security,
+                quote,
+                usd_reference,
+                description,
+                issuer,
+                trade_date,
+                historical=historical,
+            )
         calculated = None
         cashflows = None
         floating = "плавающим" in str(security.get("BONDTYPE", "")).lower()
@@ -358,6 +387,157 @@ class MoexBondDataProvider:
             historical=historical,
             cashflows=cashflows,
         )
+
+    async def _normalize_usd_bond_on_ruble_board(
+        self,
+        security,
+        quote,
+        reference,
+        description,
+        issuer,
+        trade_date,
+        *,
+        historical,
+    ) -> NormalizedBondData:
+        """Берём процентную цену TQCB и долларовый НКД той же бумаги из TQOD."""
+        secid = security["SECID"]
+        isin = issuer["isin"]
+        quote_date = quote["TRADEDATE"] if historical else quote["SYSTIME"][:10]
+        if (
+            quote["SECID"] != secid
+            or quote["BOARDID"] != "TQCB"
+            or quote_date != trade_date.isoformat()
+            or (quote.get("NUMTRADES") or 0) <= 0
+        ):
+            raise StaleMarketDataError("MOEX не подтвердила рублёвую сделку на дату котировки")
+        if (
+            security.get("COUPON_DETAILS") != FIXED_COUPON
+            or security.get("BONDSUBTYPE") != "До погашения"
+            or "амортизируем" in str(security.get("BONDTYPE", "")).lower()
+        ):
+            raise UnsupportedInstrumentError(
+                "Для этого выпуска с торгами в RUB нужен отдельный расчёт выплат"
+            )
+
+        if (
+            not reference
+            or reference.get("SECID") != secid
+            or reference.get("BOARDID") != "TQOD"
+            or reference.get("FACEUNIT") != "USD"
+            or reference.get("CURRENCYID") != "USD"
+            or reference.get("MATDATE") != security["MATDATE"]
+        ):
+            raise IncompleteMarketDataError(
+                "MOEX не вернула сопоставимый НКД из долларового режима TQOD"
+            )
+        if historical:
+            if reference.get("TRADEDATE") != quote_date or reference.get("TRADINGSESSION") != 3:
+                raise IncompleteMarketDataError("Архивный НКД в USD относится к другой дате")
+            settlement = None
+            accrual_date = trade_date
+            nominal = number(security["FACEVALUE"], "FACEVALUE")
+            usd_nominal = number(reference["FACEVALUE"], "FACEVALUE USD")
+            accrued = number(reference.get("ACCINT"), "ACCINT USD")
+        else:
+            if reference.get("SETTLEDATE") != security["SETTLEDATE"]:
+                raise IncompleteMarketDataError(
+                    "Даты денежных расчётов рублёвого и долларового режимов различаются"
+                )
+            settlement = date.fromisoformat(security["SETTLEDATE"])
+            accrual_date = settlement
+            nominal = number(security["FACEVALUEONSETTLEDATE"], "FACEVALUEONSETTLEDATE")
+            usd_nominal = number(reference["FACEVALUEONSETTLEDATE"], "FACEVALUEONSETTLEDATE USD")
+            accrued = number(reference.get("ACCRUEDINT"), "ACCRUEDINT USD")
+        if nominal != usd_nominal or nominal <= 0 or accrued < 0 or accrual_date < trade_date:
+            raise IncompleteMarketDataError(
+                "Долларовый номинал или НКД не согласован с рублёвой котировкой"
+            )
+
+        schedule = await self._payment_schedule(secid, accrual_date)
+        maturity = date.fromisoformat(security["MATDATE"])
+        payments = self._usd_bullet_cashflows(
+            schedule, secid, isin, accrual_date, maturity, nominal
+        )
+        frequency = number(description.get("COUPONFREQUENCY"), "COUPONFREQUENCY")
+        if frequency <= 0 or frequency != frequency.to_integral_value():
+            raise IncompleteMarketDataError("MOEX: неизвестна частота купонов")
+        field = "CLOSE" if historical else "LAST"
+        percent = number(quote[field], field)
+        if percent <= 0:
+            raise IncompleteMarketDataError("MOEX не вернула положительную котировку")
+        duration, convexity = cashflow_risk(
+            accrual_date, nominal * percent / 100 + accrued, payments
+        )
+        return NormalizedBondData(
+            isin=isin,
+            source=MarketDataSource.MOEX,
+            currency="USD",
+            settlement_currency="RUB",
+            nominal_per_bond=nominal,
+            quote_kind=QuoteKind.PERCENT,
+            quote_value=percent,
+            price_type=PriceType.CLEAN,
+            quote_source=f"MOEX ISS TQCB {field}; НКД TQOD в USD; выплаты MOEX",
+            quote_as_of_date=trade_date,
+            fetched_at=self.clock(),
+            coupon_type=CouponType.FIXED,
+            accrued_per_bond=accrued,
+            accrued_as_of_date=accrual_date,
+            settlement_date=settlement,
+            coupon_frequency=int(frequency),
+            modified_duration=duration,
+            convexity=convexity,
+            risk_as_of_date=trade_date,
+            board_id="TQCB",
+            provider_instrument_id=secid,
+            issue_name=security.get("SECNAME") or issuer.get("name"),
+            issuer_name=issuer.get("emitent_title"),
+        )
+
+    @staticmethod
+    def _usd_bullet_cashflows(schedule, secid, isin, accrual_date, maturity, nominal):
+        principal = schedule["amortizations"]
+        coupons = sorted(schedule["coupons"], key=lambda row: row["coupondate"])
+        if schedule["offers"] or len(principal) != 1 or not coupons:
+            raise IncompleteMarketDataError(
+                "MOEX не подтвердила единое погашение и полный график купонов"
+            )
+        if any(
+            (row.get("secid"), row.get("isin"), row.get("faceunit")) != (secid, isin, "USD")
+            for row in coupons + principal
+        ):
+            raise IncompleteMarketDataError(
+                "В графике MOEX есть выплаты другого выпуска или валюты"
+            )
+        if (
+            principal[0]["amortdate"] != maturity.isoformat()
+            or number(principal[0]["value"], "погашение") != nominal
+        ):
+            raise IncompleteMarketDataError("График погашения MOEX расходится с номиналом")
+        payments = [(maturity, nominal)]
+        covered_until = accrual_date
+        for row in coupons:
+            day = date.fromisoformat(row["coupondate"])
+            if day <= accrual_date:
+                continue
+            if (
+                not covered_until < day <= maturity
+                or date.fromisoformat(row["startdate"]) > covered_until
+                or not row.get("recorddate")
+                or date.fromisoformat(row["recorddate"]) < accrual_date
+            ):
+                raise IncompleteMarketDataError(
+                    "График купонов неполон или не подтверждено право на купон"
+                )
+            amount = number(row["value"], "сумма купона в USD")
+            if amount < 0:
+                raise IncompleteMarketDataError("Публикуемая сумма купона меньше нуля")
+            if amount:
+                payments.append((day, amount))
+            covered_until = day
+        if covered_until != maturity:
+            raise IncompleteMarketDataError("MOEX не вернула купоны до полного погашения")
+        return payments
 
     async def _payment_schedule(self, secid: str, after: date) -> dict[str, list[dict]]:
         key = (secid, after)
@@ -568,8 +748,14 @@ class MoexBondDataProvider:
         quotes = {r["BOARDID"]: r for r in records(doc, "marketdata")}
         boards = [s for s in records(doc, "securities") if s.get("ISIN") == isin]
         supported = [s for s in boards if s["BOARDID"] in SUPPORTED_BOARDS]
+        usd_reference = next((row for row in boards if row["BOARDID"] == "TQOD"), None)
         candidates = [
-            s for s in supported if currency_code(s["FACEUNIT"]) == currency_code(s["CURRENCYID"])
+            s
+            for s in supported
+            if (
+                currency_code(s["FACEUNIT"]) == currency_code(s["CURRENCYID"])
+                or usd_bond_on_ruble_board(s)
+            )
         ]
         candidates.sort(
             key=lambda s: number(quotes.get(s["BOARDID"], {}).get("VALTODAY") or 0, "VALTODAY"),
@@ -597,6 +783,7 @@ class MoexBondDataProvider:
                         description,
                         issuer,
                         trade_date,
+                        usd_reference=usd_reference,
                     ),
                     0,
                 )
@@ -624,6 +811,11 @@ class MoexBondDataProvider:
                 },
             )
             rows = records(history, "history")
+            usd_history = {
+                r["TRADEDATE"]: r
+                for r in rows
+                if (r.get("BOARDID") == "TQOD" and r.get("TRADINGSESSION") == 3)
+            }
             for lag, day in enumerate(days):
                 for board, current in by_board.items():
                     daily = next(
@@ -665,6 +857,7 @@ class MoexBondDataProvider:
                             issuer,
                             day,
                             historical=True,
+                            usd_reference=usd_history.get(day.isoformat()),
                         )
                         return MoexQuote(bond, lag, reason)
                     except (

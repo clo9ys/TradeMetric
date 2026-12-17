@@ -15,7 +15,7 @@ from app.domain.errors import (
     StaleMarketDataError,
     UnsupportedInstrumentError,
 )
-from app.providers.moex import HISTORY, MoexBondDataProvider, normalize_moex_bond
+from app.providers.moex import FIXED_COUPON, HISTORY, MoexBondDataProvider, normalize_moex_bond
 from app.providers.moex_http import MoexClient, moex_ssl_context, records
 from app.services.market_data import MOSCOW
 from tests.moex_fixture import CNY_ISIN, DAY, NOW, RUB_ISIN, RecordedMoex
@@ -42,6 +42,82 @@ async def test_missing_isin_is_not_replaced_by_first_search_result():
     async with httpx.AsyncClient(transport=httpx.MockTransport(RecordedMoex())) as client:
         with pytest.raises(InstrumentNotFoundError):
             await MoexBondDataProvider(MoexClient(client)).get_bond("XS0157815647")
+
+
+async def test_dollar_bond_on_ruble_board_requires_same_day_dollar_accrual(monkeypatch):
+    isin = "XS0088543193"
+    security = {
+        "ISIN": isin,
+        "SECID": isin,
+        "BOARDID": "TQCB",
+        "FACEUNIT": "USD",
+        "CURRENCYID": "SUR",
+        "FACEVALUE": 1000,
+        "MATDATE": "2028-06-24",
+        "COUPON_DETAILS": FIXED_COUPON,
+        "BONDSUBTYPE": "До погашения",
+    }
+    quote = {
+        "SECID": isin,
+        "BOARDID": "TQCB",
+        "TRADEDATE": DAY.isoformat(),
+        "CLOSE": "105.3996",
+        "NUMTRADES": 3,
+    }
+    reference = {
+        **security,
+        "BOARDID": "TQOD",
+        "CURRENCYID": "USD",
+        "TRADINGSESSION": 3,
+        "TRADEDATE": DAY.isoformat(),
+        "ACCINT": "60.5625",
+    }
+    async with httpx.AsyncClient(transport=httpx.MockTransport(RecordedMoex())) as client:
+        provider = MoexBondDataProvider(MoexClient(client), clock=lambda: NOW)
+        schedule = {
+            "amortizations": [
+                {
+                    "secid": isin,
+                    "isin": isin,
+                    "faceunit": "USD",
+                    "amortdate": "2028-06-24",
+                    "value": 1000,
+                }
+            ],
+            "coupons": [
+                {
+                    "secid": isin,
+                    "isin": isin,
+                    "faceunit": "USD",
+                    "startdate": "2026-06-24",
+                    "recorddate": "2028-06-23",
+                    "coupondate": "2028-06-24",
+                    "value": "63.75",
+                }
+            ],
+            "offers": [],
+        }
+        monkeypatch.setattr(provider, "_payment_schedule", AsyncMock(return_value=schedule))
+
+        async def normalize(accrual):
+            return await provider._with_price(
+                security,
+                quote,
+                {"COUPONFREQUENCY": 2},
+                {"isin": isin},
+                DAY,
+                historical=True,
+                usd_reference=accrual,
+            )
+
+        bond = await normalize(reference)
+        assert (bond.currency, bond.settlement_currency) == ("USD", "RUB")
+        assert bond.accrued_per_bond == Decimal("60.5625")
+        assert bond.accrued_as_of_date == DAY
+        assert bond.settlement_date is None
+        assert bond.modified_duration > 0
+        with pytest.raises(IncompleteMarketDataError, match="другой дате"):
+            await normalize({**reference, "TRADEDATE": (DAY - timedelta(days=1)).isoformat()})
 
 
 @pytest.mark.parametrize(
