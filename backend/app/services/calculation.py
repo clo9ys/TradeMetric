@@ -243,7 +243,7 @@ class CalculationService:
             requested_at=requested_at,
             calculated_at=calculated_at,
             methodology_version="dv01-python-v1",
-            data_policy_version="moex-freshness-v3"
+            data_policy_version="moex-provider-risk-v5"
             if any(b.source is MarketDataSource.MOEX for b in bonds.values())
             else "last-trading-day-v1",
             market_date=next(iter(prepared.snapshots.values())).market_reference_date

@@ -120,112 +120,58 @@ async def test_dollar_bond_on_ruble_board_requires_same_day_dollar_accrual(monke
             await normalize({**reference, "TRADEDATE": (DAY - timedelta(days=1)).isoformat()})
 
 
-@pytest.mark.parametrize(
-    ("case", "failure"),
-    [
-        ("completed", None),
-        ("canceled", None),
-        ("open", None),
-        ("open_archive", None),
-        ("missing_deadline", "не указала срок подачи"),
-        ("deadline_passed", "Срок подачи заявок истёк"),
-        ("missing_coupon", "не указала сумму купона"),
-        ("other_offer", "не подтвердила условия ближайшей оферты"),
-        ("missing_offer", "не согласуют даты оферты"),
-        ("unconfirmed_redemption", "суммы погашений не совпадают"),
-    ],
-)
-async def test_offer_horizon_uses_the_payment_calendar(case, failure, monkeypatch):
-    security, quote, description, issuer, _ = fixed_fields()
-    quote["LAST"] = "101.5"
-    nominal = Decimal(1000)
-    maturity = DAY + timedelta(days=180)
-    next_coupon = DAY + timedelta(days=20)
-    active_offer = case in {"open", "open_archive"}
-    historical = case == "open_archive"
-    if historical:
-        quote.update(CLOSE=quote["LAST"], TRADEDATE=DAY.isoformat())
-    horizon = DAY + timedelta(
-        days=30
-        if active_offer or case in {"canceled", "missing_deadline", "deadline_passed"}
-        else -10
-    )
+@pytest.mark.parametrize("coupon_details", [FIXED_COUPON, "Фиксированный с неизвестными купонами"])
+async def test_fixed_risk_comes_from_calculator_without_loading_coupon_calendar(coupon_details):
+    security, quote, description, issuer, calculated = fixed_fields()
     security.update(
-        MATDATE=maturity.isoformat(),
-        PUTOPTIONDATE=horizon.isoformat(),
+        MATDATE="0000-00-00",
+        PUTOPTIONDATE="2028-01-12",
         BONDSUBTYPE="До оферты (put)",
-        COUPON_DETAILS="Фиксированный с неизвестными купонами",
-        FACEVALUE=nominal,
-        FACEVALUEONSETTLEDATE=nominal,
-        ACCRUEDINT="10.25",
+        COUPON_DETAILS=coupon_details,
     )
-    issue = {"isin": RUB_ISIN, "secid": security["SECID"], "faceunit": "RUB"}
-    entry = {
-        **issue,
-        "offerdate": horizon.isoformat(),
-        "offertype": "Оферта (отменена)" if case == "canceled" else "Оферта",
-        "offerdateend": (horizon - timedelta(days=7)).isoformat(),
-        "price": 100,
-        "facevalue": nominal,
-    }
-    if case == "missing_deadline":
-        entry["offerdateend"] = None
-    if case == "deadline_passed":
-        entry["offerdateend"] = (DAY - timedelta(days=1)).isoformat()
-
-    def coupon(start, end, value):
-        return {
-            **issue,
-            "startdate": start.isoformat(),
-            "coupondate": end.isoformat(),
-            "recorddate": (end - timedelta(days=1)).isoformat(),
-            "value": value,
-        }
-
-    schedule = {
-        "amortizations": [
-            {
-                **issue,
-                "amortdate": maturity.isoformat(),
-                "value": 999 if case == "unconfirmed_redemption" else nominal,
-            }
-        ],
-        "coupons": [
-            coupon(DAY, next_coupon, "20"),
-            coupon(
-                next_coupon, maturity, None if case == "missing_coupon" or active_offer else "25"
-            ),
-        ],
-        "offers": [] if case == "missing_offer" else [entry],
-    }
-    if case == "other_offer":
-        schedule["offers"].append({**entry, "offerdate": (DAY + timedelta(days=45)).isoformat()})
     fixture = RecordedMoex()
     async with httpx.AsyncClient(transport=httpx.MockTransport(fixture)) as client:
+        moex = MoexClient(client)
+        moex.get = AsyncMock(return_value={"calculated": calculated})
+        provider = MoexBondDataProvider(moex, clock=lambda: NOW)
+        bond = await provider._with_price(security, quote, description, issuer, DAY)
+        moex.get.assert_awaited_once_with(
+            "/apps/bondization/yieldscalculator",
+            secid=security["SECID"],
+            tradedate=DAY.isoformat(),
+            calc_method="BY_PRICE_TO_MATURITY",
+            calc_value=quote["LAST"],
+        )
+    assert bond.modified_duration == Decimal(calculated["MODIFIEDDURATION"])
+    assert bond.convexity == Decimal(calculated["CONVEXITY"])
+    assert bond.risk_as_of_date == DAY
+
+
+def set_zero_maturity(fixture, *, floating):
+    for doc in fixture.responses.values():
+        if "securities" in doc and "marketdata" in doc:
+            columns = doc["securities"]["columns"]
+            for row in doc["securities"]["data"]:
+                row[columns.index("MATDATE")] = "0000-00-00"
+                if floating:
+                    row[columns.index("BONDTYPE")] = "Облигация с плавающим купоном"
+        if "description" in doc:
+            for row in doc["description"]["data"]:
+                if row[0] == "MATDATE":
+                    row[2] = "0000-00-00"
+
+
+@pytest.mark.parametrize("floating", [True, False])
+async def test_zero_maturity_date_does_not_block_supported_bonds(floating):
+    fixture = RecordedMoex()
+    set_zero_maturity(fixture, floating=floating)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fixture)) as client:
         provider = MoexBondDataProvider(MoexClient(client), clock=lambda: NOW)
-        monkeypatch.setattr(provider, "_payment_schedule", AsyncMock(return_value=schedule))
-        if failure:
-            with pytest.raises(
-                (IncompleteMarketDataError, UnsupportedInstrumentError), match=failure
-            ):
-                await provider._with_price(security, quote, description, issuer, DAY)
-        else:
-            bond = await provider._with_price(
-                security, quote, description, issuer, DAY, historical=historical
-            )
-            assert bond.offer_date_used == (horizon if active_offer else None)
-            if historical:
-                assert bond.settlement_date is None
-                assert bond.accrued_as_of_date == DAY
-                bond.validate_freshness(calculation_date=DAY, last_trading_date=DAY)
-            assert bond.accrued_per_bond == Decimal("10.25")
-            assert bond.quote_value == nominal * Decimal(str(quote["LAST"])) / 100 + Decimal(
-                "10.25"
-            )
-            assert bond.modified_duration > 0 and bond.convexity > 0
-            risk_source = "риск к оферте" if active_offer else "риск к погашению"
-            assert risk_source in bond.quote_source
-    assert fixture.calls == []
+        quote = await provider.get_best_quote(RUB_ISIN, DAY)
+    assert quote.bond.coupon_type is (CouponType.FLOATING if floating else CouponType.FIXED)
+    assert quote.bond.quote_as_of_date == DAY
+    quote.bond.validate_freshness(calculation_date=DAY, last_trading_date=DAY)
+    assert any("yieldscalculator" in call.url.path for call in fixture.calls) is not floating
 
 
 async def test_provider_error_retries_are_bounded():
@@ -256,7 +202,7 @@ def fixed_fields():
 
 @pytest.mark.parametrize(
     "change",
-    ["risk_missing", "price_mismatch", "wrong_currency", "offer", "no_trades", "old_quote"],
+    ["risk_missing", "price_mismatch", "wrong_currency", "wrong_horizon", "no_trades", "old_quote"],
 )
 def test_incomplete_or_inconsistent_fixed_data_is_rejected(change):
     security, quote, description, issuer, calc = fixed_fields()
@@ -266,8 +212,8 @@ def test_incomplete_or_inconsistent_fixed_data_is_rejected(change):
         calc["PRICEPRC"] = "1"
     if change == "wrong_currency":
         calc["FACEUNIT"] = "USD"
-    if change == "offer":
-        calc["OFFERDATE"] = "2027-01-01"
+    if change == "wrong_horizon":
+        calc["SELLTYPE"] = "OFFER"
     if change == "no_trades":
         quote["NUMTRADES"] = 0
     if change == "old_quote":
@@ -301,8 +247,10 @@ def test_moex_context_keeps_tls_verification_enabled():
     assert context.check_hostname is True
 
 
+@pytest.mark.parametrize("floating_without_maturity", [False, True])
 async def test_archive_uses_market_sessions_and_passes_that_price_and_date_to_calculator(
     monkeypatch,
+    floating_without_maturity,
 ):
     fixture = RecordedMoex()
     security, quote, _, _, calculator = fixed_fields()
@@ -322,6 +270,13 @@ async def test_archive_uses_market_sessions_and_passes_that_price_and_date_to_ca
         "CLOSE": quote["LAST"],
         "NUMTRADES": 4,
     }
+    if floating_without_maturity:
+        set_zero_maturity(fixture, floating=True)
+        history.update(
+            MATDATE="0000-00-00",
+            BONDTYPE="Облигация с плавающим купоном",
+            ACCINT="10.25",
+        )
     async with httpx.AsyncClient(transport=httpx.MockTransport(fixture)) as client:
         moex = MoexClient(client)
         recorded_get = moex.get
@@ -338,6 +293,7 @@ async def test_archive_uses_market_sessions_and_passes_that_price_and_date_to_ca
             if path.startswith(HISTORY):
                 return {"history": {"columns": list(history), "data": [list(history.values())]}}
             if "yieldscalculator" in path:
+                assert not floating_without_maturity
                 assert params["tradedate"] == older.isoformat()
                 assert Decimal(str(params["calc_value"])) == Decimal(str(quote["LAST"]))
                 return {
@@ -352,7 +308,13 @@ async def test_archive_uses_market_sessions_and_passes_that_price_and_date_to_ca
         monkeypatch.setattr(moex, "get", get)
         result = await MoexBondDataProvider(moex, clock=lambda: NOW).get_best_quote(RUB_ISIN, DAY)
     assert result.lag == 2
-    assert result.bond.quote_as_of_date == result.bond.risk_as_of_date == older
+    assert result.bond.quote_as_of_date == older
+    if floating_without_maturity:
+        assert result.bond.coupon_type is CouponType.FLOATING
+        assert result.bond.accrued_per_bond == Decimal("10.25")
+        assert result.bond.settlement_date is None
+    else:
+        assert result.bond.risk_as_of_date == older
     assert result.bond.fetched_at == NOW
 
 

@@ -39,7 +39,6 @@ class NormalizedBondData:
     risk_as_of_at: datetime | None = None
     settlement_date: date | None = None
     board_id: str | None = None
-    offer_date_used: date | None = None
     settlement_currency: str | None = None
 
     @classmethod
@@ -79,19 +78,10 @@ class NormalizedBondData:
 
         self._require_date("quote_as_of_date", self.quote_as_of_date)
         self._require_aware_datetime("fetched_at", self.fetched_at)
-        for name in ("accrued_as_of_date", "risk_as_of_date", "settlement_date", "offer_date_used"):
+        for name in ("accrued_as_of_date", "risk_as_of_date", "settlement_date"):
             value = getattr(self, name)
             if value is not None:
                 self._require_date(name, value)
-        if self.offer_date_used is not None:
-            # Для архивной сделки биржа может публиковать НКД без даты денежных расчётов.
-            cashflow_date = self.settlement_date or self.accrued_as_of_date
-            if (
-                self.coupon_type is not CouponType.FIXED
-                or cashflow_date is None
-                or self.offer_date_used <= cashflow_date
-            ):
-                raise IncompleteMarketDataError("Дата оферты должна быть позже даты оценки выплат")
         for name in ("quote_as_of_at", "risk_as_of_at"):
             value = getattr(self, name)
             if value is not None:

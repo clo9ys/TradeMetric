@@ -23,7 +23,6 @@ MAX_QUOTE_LAG = 3
 QUOTE_RECHECK = timedelta(minutes=15)
 FIXED_COUPON = "Фиксированный с известными купонами"
 UNKNOWN_FIXED_COUPON = "Фиксированный с неизвестными купонами"
-CANCELED_OFFER_TYPES = frozenset({"Оферта (отменена)", "Оферта (не состоялось)"})
 SUPPORTED_BOARDS = frozenset({"TQOB", "TQCB", "TQOY", "TQOD", "TQOE", "TQUD", "TQYD"})
 
 
@@ -34,14 +33,19 @@ class MoexQuote:
     fallback_reason: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class CashflowValuation:
-    payments: list[tuple[date, Decimal]]
-    offer_date: date | None
-
-
 def currency_code(value: str) -> str:
     return "RUB" if value == "SUR" else value
+
+
+def is_floating_coupon(security: dict) -> bool:
+    return "плавающим" in str(security.get("BONDTYPE", "")).lower()
+
+
+def is_fixed_coupon(security: dict) -> bool:
+    return (
+        security.get("COUPON_DETAILS") in (FIXED_COUPON, UNKNOWN_FIXED_COUPON)
+        or security.get("BONDTYPE") == "Амортизируемая облигация"
+    )
 
 
 def usd_bond_on_ruble_board(security: dict) -> bool:
@@ -72,7 +76,6 @@ def normalize_moex_bond(
     fetched_at: datetime,
     calculated: dict | None = None,
     historical: bool = False,
-    cashflows: CashflowValuation | None = None,
 ) -> NormalizedBondData:
     """Одинаковая нормализация для прямого адаптера и экспорта CSV."""
     isin = validate_isin(security["ISIN"])
@@ -94,9 +97,8 @@ def normalize_moex_bond(
     if frequency_decimal != frequency_decimal.to_integral_value() or frequency_decimal <= 0:
         raise IncompleteMarketDataError("MOEX: неизвестна частота купонов")
     frequency = int(frequency_decimal)
-    floating = "плавающим" in str(security.get("BONDTYPE", "")).lower()
-    fixed = security.get("COUPON_DETAILS") == FIXED_COUPON or cashflows is not None
-    if not floating and not fixed:
+    floating = is_floating_coupon(security)
+    if not floating and not is_fixed_coupon(security):
         coupon_details = security.get("COUPON_DETAILS") or security.get("BONDTYPE")
         raise UnsupportedInstrumentError(
             f"Тип купона «{coupon_details or 'не указан'}» не поддерживается"
@@ -106,7 +108,7 @@ def normalize_moex_bond(
     if clean_percent <= 0:
         raise IncompleteMarketDataError("MOEX: нет положительной цены последней сделки")
     duration = convexity = risk_date = None
-    if floating or cashflows is not None:
+    if floating:
         nominal = number(
             security.get("FACEVALUEONSETTLEDATE") or security.get("FACEVALUE"), "FACEVALUE"
         )
@@ -114,32 +116,24 @@ def normalize_moex_bond(
         settlement = None if historical else date.fromisoformat(security["SETTLEDATE"])
         price = nominal * clean_percent / Decimal(100) + accrued
         method = "history CLOSE + ACCINT" if historical else "LAST percent + ACCRUEDINT"
-        if cashflows is not None:
-            duration, convexity = cashflow_risk(settlement or trade_date, price, cashflows.payments)
-            risk_date = trade_date
-            horizon = (
-                f"к оферте {cashflows.offer_date}"
-                if cashflows.offer_date
-                else "к погашению после закрытия оферт"
-            )
-            method = f"{method}; риск {horizon} по выплатам MOEX"
     else:
-        if not calculated:
-            raise IncompleteMarketDataError("MOEX: нет ответа калькулятора для fixed")
+        if (
+            not calculated
+            or calculated.get("MODIFIEDDURATION") is None
+            or calculated.get("CONVEXITY") is None
+        ):
+            raise IncompleteMarketDataError("MOEX не вернула дюрацию и выпуклость для расчёта")
         if (
             calculated.get("SECID") != security["SECID"]
             or currency_code(calculated.get("FACEUNIT", "")) != currency
             or currency_code(calculated.get("COUPONCURRENCYID", "")) != currency
             or calculated.get("TRADEDATE") != trade_date.isoformat()
-            or calculated.get("MATDATE") != security.get("MATDATE")
         ):
             raise IncompleteMarketDataError(
                 "MOEX: калькулятор вернул другую дату или параметры выпуска"
             )
-        if calculated.get("SELLTYPE") != "MATDATE" or calculated.get("OFFERDATE"):
-            raise UnsupportedInstrumentError(
-                "У бумаги есть оферта, её условия не удалось подтвердить"
-            )
+        if calculated.get("SELLTYPE") != "MATDATE":
+            raise IncompleteMarketDataError("MOEX не вернула согласованные параметры риска")
         nominal = number(calculated.get("FACEVALUE"), "FACEVALUE")
         accrued = number(calculated.get("ACCINT"), "ACCINT")
         price = number(calculated.get("PRICEWACCINT"), "PRICEWACCINT")
@@ -179,7 +173,6 @@ def normalize_moex_bond(
         accrued_as_of_date=settlement or trade_date,
         settlement_date=settlement,
         settlement_currency=currency,
-        offer_date_used=cashflows.offer_date if cashflows is not None else None,
         board_id=security["BOARDID"],
         provider_instrument_id=security["SECID"],
         issue_name=security.get("SECNAME"),
@@ -317,65 +310,16 @@ class MoexBondDataProvider:
                 historical=historical,
             )
         calculated = None
-        cashflows = None
-        floating = "плавающим" in str(security.get("BONDTYPE", "")).lower()
-        maturity = date.fromisoformat(security["MATDATE"])
-        offer_dates = {
-            date.fromisoformat(value)
-            for field in ("PUTOPTIONDATE", "BUYBACKDATE", "OFFERDATE")
-            if (value := security.get(field)) not in (None, "", "0000-00-00", maturity.isoformat())
-        }
-        put = security.get("PUTOPTIONDATE")
-        if put in (None, "", "0000-00-00"):
-            put = None
-        put_subtype = security.get("BONDSUBTYPE") == "До оферты (put)"
-        if put_subtype and not offer_dates:
-            raise IncompleteMarketDataError("MOEX не указала дату ближайшей оферты put")
-        if put_subtype and not put:
-            put = min(offer_dates).isoformat()
-        call = security.get("CALLOPTIONDATE")
-        if call not in (None, "", "0000-00-00") and (not put or call <= put):
-            raise UnsupportedInstrumentError(
-                "Выпуск предусматривает более ранний досрочный выкуп эмитентом"
+        if not is_floating_coupon(security) and is_fixed_coupon(security):
+            result = await self.http.get(
+                "/apps/bondization/yieldscalculator",
+                secid=security["SECID"],
+                tradedate=trade_date.isoformat(),
+                calc_method="BY_PRICE_TO_MATURITY",
+                calc_value=quote["CLOSE" if historical else "LAST"],
             )
-        if offer_dates:
-            if floating or security.get("COUPON_DETAILS") not in (
-                FIXED_COUPON,
-                UNKNOWN_FIXED_COUPON,
-            ):
-                raise UnsupportedInstrumentError(
-                    "Для этой бумаги требуется отдельная методика расчёта к оферте"
-                )
-            settlement = trade_date if historical else date.fromisoformat(security["SETTLEDATE"])
-            cashflows = await self._cashflows_with_offer(
-                security, trade_date, settlement, maturity, offer_dates, put
-            )
-        else:
-            if security.get("BONDTYPE") == "Амортизируемая облигация":
-                await self._validate_amortizing_schedule(security, issuer["isin"], trade_date)
-                security = {**security, "COUPON_DETAILS": FIXED_COUPON}
-            if not floating and security.get("COUPON_DETAILS") == FIXED_COUPON:
-                result = await self.http.get(
-                    "/apps/bondization/yieldscalculator",
-                    secid=security["SECID"],
-                    tradedate=trade_date.isoformat(),
-                    calc_method="BY_PRICE_TO_MATURITY",
-                    calc_value=quote["CLOSE" if historical else "LAST"],
-                )
-                calculated = result.get("calculated")
-                calculator_offer = calculated.get("OFFERDATE") if calculated else None
-                if calculator_offer and calculator_offer != "0000-00-00":
-                    settlement = (
-                        trade_date if historical else date.fromisoformat(security["SETTLEDATE"])
-                    )
-                    cashflows = await self._cashflows_with_offer(
-                        security,
-                        trade_date,
-                        settlement,
-                        maturity,
-                        {date.fromisoformat(calculator_offer)},
-                        None,
-                    )
+            calculated = result.get("calculated")
+
         return normalize_moex_bond(
             security,
             quote,
@@ -385,7 +329,6 @@ class MoexBondDataProvider:
             fetched_at=self.clock(),
             calculated=calculated,
             historical=historical,
-            cashflows=cashflows,
         )
 
     async def _normalize_usd_bond_on_ruble_board(
@@ -411,8 +354,7 @@ class MoexBondDataProvider:
         ):
             raise StaleMarketDataError("MOEX не подтвердила рублёвую сделку на дату котировки")
         if (
-            security.get("COUPON_DETAILS") != FIXED_COUPON
-            or security.get("BONDSUBTYPE") != "До погашения"
+            security.get("COUPON_DETAILS") not in (FIXED_COUPON, UNKNOWN_FIXED_COUPON)
             or "амортизируем" in str(security.get("BONDTYPE", "")).lower()
         ):
             raise UnsupportedInstrumentError(
@@ -498,7 +440,7 @@ class MoexBondDataProvider:
     def _usd_bullet_cashflows(schedule, secid, isin, accrual_date, maturity, nominal):
         principal = schedule["amortizations"]
         coupons = sorted(schedule["coupons"], key=lambda row: row["coupondate"])
-        if schedule["offers"] or len(principal) != 1 or not coupons:
+        if len(principal) != 1 or not coupons:
             raise IncompleteMarketDataError(
                 "MOEX не подтвердила единое погашение и полный график купонов"
             )
@@ -543,9 +485,7 @@ class MoexBondDataProvider:
         key = (secid, after)
         if key in self._payments:
             return self._payments[key]
-        schedule: dict[str, list[dict]] = {
-            name: [] for name in ("coupons", "amortizations", "offers")
-        }
+        schedule: dict[str, list[dict]] = {"coupons": [], "amortizations": []}
         page_size = 100
         for start in range(0, 1000, page_size):
             response = await self.http.get(
@@ -561,179 +501,6 @@ class MoexBondDataProvider:
                 self._payments[key] = schedule
                 return schedule
         raise IncompleteMarketDataError("Не удалось получить полный график выплат MOEX")
-
-    async def _cashflows_with_offer(
-        self,
-        security: dict,
-        quote_date: date,
-        settlement: date,
-        maturity: date,
-        card_dates: set[date],
-        put: str | None,
-    ) -> CashflowValuation:
-        if not quote_date <= settlement < maturity:
-            raise StaleMarketDataError("Дата денежных расчётов вне сроков выпуска")
-        schedule = await self._payment_schedule(security["SECID"], min(quote_date, *card_dates))
-        relevant = {}
-        terminal = set()
-        today = self.clock().astimezone(MOSCOW).date()
-        for row in schedule["offers"]:
-            raw_day = row.get("offerdate")
-            if raw_day in (None, "", "0000-00-00"):
-                if row.get("offertype") == "Оферта/Погашение":
-                    continue
-                raise IncompleteMarketDataError("В графике MOEX есть оферта без даты выкупа")
-            day = date.fromisoformat(raw_day)
-            status = row.get("offertype")
-            if day == maturity and status == "Оферта/Погашение":
-                continue
-            self._check_payment_issue(row, security)
-            if day < min(today, quote_date) or (
-                status in CANCELED_OFFER_TYPES and quote_date == today
-            ):
-                terminal.add(day)
-                continue
-            if day in relevant:
-                raise IncompleteMarketDataError(
-                    "MOEX вернула несколько событий на одну дату оферты"
-                )
-            relevant[day] = row
-
-        if card_dates - (relevant.keys() | terminal) or terminal.intersection(relevant):
-            raise IncompleteMarketDataError("Карточка и календарь MOEX не согласуют даты оферты")
-
-        nominal = number(
-            security.get("FACEVALUEONSETTLEDATE") or security.get("FACEVALUE"), "FACEVALUE"
-        )
-        if relevant:
-            horizon = min(relevant)
-            offer = relevant[horizon]
-            if horizon.isoformat() != put or offer.get("offertype") != "Оферта":
-                raise IncompleteMarketDataError(
-                    f"MOEX не подтвердила условия ближайшей оферты на {horizon:%d.%m.%Y}"
-                )
-            if not max(settlement, today) < horizon < maturity:
-                raise UnsupportedInstrumentError("Дата выкупа по оферте наступила или уже прошла")
-            last_request = offer.get("offerdateend")
-            if not last_request:
-                raise IncompleteMarketDataError(
-                    f"Оферта на {horizon:%d.%m.%Y}: MOEX не указала срок подачи заявок"
-                )
-            if not max(settlement, today) <= date.fromisoformat(last_request) < horizon:
-                raise UnsupportedInstrumentError(
-                    "Срок подачи заявок истёк: переход к погашению возможен после даты выкупа"
-                )
-            if (
-                offer.get("price") is None
-                or number(offer["facevalue"], "номинал оферты") != nominal
-            ):
-                raise IncompleteMarketDataError("MOEX не подтвердила цену выкупа и номинал оферты")
-            redemption = nominal * number(offer["price"], "цена выкупа") / 100
-            if redemption <= 0:
-                raise IncompleteMarketDataError("Цена выкупа по оферте должна быть положительной")
-            if any(
-                settlement < date.fromisoformat(row["amortdate"]) <= horizon
-                for row in schedule["amortizations"]
-            ):
-                raise UnsupportedInstrumentError("До оферты предусмотрено частичное погашение")
-            principal = [(horizon, redemption)]
-        else:
-            if security.get("CALLOPTIONDATE") not in (None, "", "0000-00-00"):
-                raise UnsupportedInstrumentError("Осталась возможность досрочного выкупа эмитентом")
-            horizon = maturity
-            principal = self._remaining_principal(
-                schedule["amortizations"], security, settlement, maturity, nominal
-            )
-
-        coupons = self._known_coupons(schedule["coupons"], security, settlement, horizon)
-        return CashflowValuation(principal + coupons, None if horizon == maturity else horizon)
-
-    @staticmethod
-    def _check_payment_issue(row: dict, security: dict) -> None:
-        if (
-            row.get("isin") != security["ISIN"]
-            or row.get("secid") != security["SECID"]
-            or currency_code(row.get("faceunit")) != currency_code(security["FACEUNIT"])
-        ):
-            raise IncompleteMarketDataError("MOEX: выплаты другого выпуска или валюты")
-
-    def _remaining_principal(self, rows, security, settlement, maturity, nominal):
-        principal = {}
-        for row in rows:
-            day = date.fromisoformat(row["amortdate"])
-            if day <= settlement:
-                continue
-            self._check_payment_issue(row, security)
-            amount = number(row["value"], "сумма погашения")
-            if day > maturity or day in principal or amount <= 0:
-                raise IncompleteMarketDataError("MOEX: несогласованный график погашения")
-            principal[day] = amount
-        if maturity not in principal or sum(principal.values()) != nominal:
-            raise IncompleteMarketDataError(
-                "MOEX: суммы погашений не совпадают с остатком номинала"
-            )
-        return list(principal.items())
-
-    def _known_coupons(self, rows, security, settlement, horizon):
-        coupons = sorted(rows, key=lambda row: row["coupondate"])
-        covered_until = settlement
-        payments = []
-        for row in coupons:
-            day = date.fromisoformat(row["coupondate"])
-            if day <= settlement:
-                continue
-            self._check_payment_issue(row, security)
-            if date.fromisoformat(row["startdate"]) > covered_until or day <= covered_until:
-                raise IncompleteMarketDataError("MOEX: в графике купонов есть пропуск")
-            covered_until = day
-            if day > horizon:
-                break
-            if row.get("value") is None:
-                raise IncompleteMarketDataError(f"MOEX не указала сумму купона на {day:%d.%m.%Y}")
-            if not row.get("recorddate") or date.fromisoformat(row["recorddate"]) < settlement:
-                raise UnsupportedInstrumentError("Не подтверждено право на ближайший купон")
-            coupon = number(row["value"], "сумма купона")
-            if coupon < 0:
-                raise IncompleteMarketDataError("Сумма купона не может быть отрицательной")
-            if coupon:
-                payments.append((day, coupon))
-        if covered_until < horizon or (
-            horizon.isoformat() == security["MATDATE"] and covered_until != horizon
-        ):
-            raise IncompleteMarketDataError("MOEX не подтвердила полный график купонов")
-        return payments
-
-    async def _validate_amortizing_schedule(self, security, isin, trade_date):
-        secid = security["SECID"]
-        maturity = security["MATDATE"]
-        currency = currency_code(security["FACEUNIT"])
-        document = await self._payment_schedule(secid, trade_date)
-        coupons = document["coupons"]
-        amortizations = document["amortizations"]
-        missing_coupons = sum(row.get("value") is None for row in coupons)
-        if missing_coupons:
-            raise IncompleteMarketDataError(
-                f"MOEX не указала суммы {missing_coupons} из {len(coupons)} будущих купонов"
-            )
-        if (
-            not coupons
-            or not amortizations
-            or document["offers"]
-            or max(row["coupondate"] for row in coupons) != maturity
-            or max(row["amortdate"] for row in amortizations) != maturity
-            or any(
-                row["isin"] != isin
-                or row["secid"] != secid
-                or currency_code(row["faceunit"]) != currency
-                for row in coupons + amortizations
-            )
-            or any(number(row["value"], "coupon value") < 0 for row in coupons)
-            or sum(number(row["value"], "amortization value") for row in amortizations)
-            != number(security["FACEVALUE"], "FACEVALUE")
-        ):
-            raise UnsupportedInstrumentError(
-                "MOEX: неполный или несогласованный график амортизации"
-            )
 
     async def _get_bond(self, isin: str, market_date: date | None = None) -> MoexQuote:
         issuer, description = await self._load_card(isin)
@@ -757,10 +524,6 @@ class MoexBondDataProvider:
                 or usd_bond_on_ruble_board(s)
             )
         ]
-        candidates.sort(
-            key=lambda s: number(quotes.get(s["BOARDID"], {}).get("VALTODAY") or 0, "VALTODAY"),
-            reverse=True,
-        )
         if not candidates:
             if supported:
                 raise UnsupportedInstrumentError(
@@ -769,6 +532,11 @@ class MoexBondDataProvider:
             raise UnsupportedInstrumentError(
                 "MOEX не вернула данные в поддерживаемых биржевых режимах"
             )
+        other_currency_available = len(supported) > len(candidates)
+        candidates.sort(
+            key=lambda s: number(quotes.get(s["BOARDID"], {}).get("VALTODAY") or 0, "VALTODAY"),
+            reverse=True,
+        )
 
         current_error = None
         for security in candidates if trade_date == reference_date else ():
@@ -791,11 +559,12 @@ class MoexBondDataProvider:
                 IncompleteMarketDataError,
                 StaleMarketDataError,
                 UnsupportedInstrumentError,
-                KeyError,
-                TypeError,
-                ValueError,
             ) as error:
                 current_error = error
+            except (KeyError, TypeError, ValueError):
+                current_error = IncompleteMarketDataError(
+                    "MOEX вернула некорректные даты или параметры выпуска"
+                )
 
         if market_date is not None:
             reason = "incomplete" if current_error else "no_trade"
@@ -841,13 +610,10 @@ class MoexBondDataProvider:
                         "ACCRUEDINT": daily.get("ACCINT"),
                     }
                     try:
-                        if (
-                            currency_code(daily["FACEUNIT"]) != currency_code(current["FACEUNIT"])
-                            or number(daily["FACEVALUE"], "FACEVALUE")
-                            != number(current["FACEVALUE"], "FACEVALUE")
-                            or daily["MATDATE"] != current["MATDATE"]
-                            or date.fromisoformat(daily["MATDATE"])
-                            <= self.clock().astimezone(MOSCOW).date()
+                        if currency_code(daily["FACEUNIT"]) != currency_code(
+                            current["FACEUNIT"]
+                        ) or number(daily["FACEVALUE"], "FACEVALUE") != number(
+                            current["FACEVALUE"], "FACEVALUE"
                         ):
                             continue
                         bond = await self._with_price(
@@ -864,16 +630,18 @@ class MoexBondDataProvider:
                         IncompleteMarketDataError,
                         StaleMarketDataError,
                         UnsupportedInstrumentError,
-                        KeyError,
-                        TypeError,
-                        ValueError,
                     ) as error:
                         current_error = error
+                    except (KeyError, TypeError, ValueError):
+                        if current_error is None:
+                            current_error = IncompleteMarketDataError(
+                                "MOEX вернула некорректные даты или параметры выпуска"
+                            )
             if current_error:
                 raise IncompleteMarketDataError(
                     f"{isin}: неполные данные для расчёта ({current_error})"
                 )
-            if len(supported) > len(candidates):
+            if other_currency_available:
                 raise IncompleteMarketDataError(
                     "Нет пригодной цены за четыре торговые даты в поддерживаемых режимах. "
                     "В остальных режимах сочетание валют номинала и расчётов не поддерживается"

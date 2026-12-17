@@ -110,6 +110,27 @@ async def count(sessions, model):
         return await session.scalar(select(func.count()).select_from(model))
 
 
+async def test_new_calculation_refreshes_snapshot_with_legacy_horizon(daily_db, cached_services):
+    sessions, _, user_id, _ = daily_db
+    service, _, _, moex, _, _ = cached_services
+    trades = [TradeRequest(uuid.uuid4(), RUB_ISIN, 1)]
+    previous = await service.calculate(user_id, trades)
+    old_id = previous.trades[0].snapshot_id
+    async with sessions.begin() as session:
+        await session.execute(
+            update(InstrumentSnapshot)
+            .where(InstrumentSnapshot.id == old_id)
+            .values(offer_date_used=DAY + timedelta(days=30))
+        )
+    calls = len(moex.calls)
+    current = await service.calculate(user_id, trades)
+    assert current.trades[0].snapshot_id != old_id
+    assert len(moex.calls) > calls
+    async with UnitOfWork(sessions) as uow:
+        saved = await uow.calculations.get_for_user(previous.id, user_id)
+        assert saved.trades[0].snapshot_id == old_id
+
+
 async def test_older_snapshot_requires_confirmation_and_refreshes_after_fifteen_minutes(
     daily_db, cached_services, monkeypatch
 ):
@@ -185,7 +206,7 @@ async def test_calculation_reuses_bond_and_daily_fx_and_preserves_history(
     async with UnitOfWork(sessions) as uow:
         history = await uow.calculations.get_for_user(first.id, user_id)
         assert history.market_date == DAY
-        assert history.data_policy_version == "moex-freshness-v3"
+        assert history.data_policy_version == "moex-provider-risk-v5"
         assert all(t.fx_snapshot_id and t.snapshot_id for t in history.trades)
         assert history.trades[1].snapshot.settlement_date == DAY
         assert history.trades[1].fx_snapshot.batch_id is not None

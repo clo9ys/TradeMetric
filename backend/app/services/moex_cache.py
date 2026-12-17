@@ -84,6 +84,9 @@ class MoexMarketDataService:
                 for snapshot in cached:
                     if (
                         snapshot.market_reference_date != market_date
+                        or snapshot.offer_date_used is not None
+                        or "риск по графику выплат MOEX до погашения" in snapshot.quote_source
+                        or "риск к погашению после закрытия оферт" in snapshot.quote_source
                         or snapshot.quote_lag_sessions is None
                         or not 0 <= snapshot.quote_lag_sessions <= MAX_QUOTE_LAG
                         or snapshot.quote_as_of_date > market_date
