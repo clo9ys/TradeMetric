@@ -72,7 +72,6 @@ async def instrument(
         "coupon_type": row.coupon_type,
         "quote_as_of_date": row.quote_as_of_date.isoformat(),
         "quote_lag_sessions": row.quote_lag_sessions,
-        "offer_date_used": row.offer_date_used.isoformat() if row.offer_date_used else None,
         "calculation_issue": None,
         "default_quantity": 1,
     }

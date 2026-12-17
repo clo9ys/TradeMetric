@@ -44,7 +44,12 @@ def calculation_view(calculation: Calculation) -> dict[str, object]:
                 "snapshot_id": str(trade.snapshot_id),
                 "fx_snapshot_id": str(trade.fx_snapshot_id) if trade.fx_snapshot_id else None,
                 "quote_as_of_date": trade.snapshot.quote_as_of_date.isoformat(),
-                "quote_source": trade.snapshot.quote_source,
+                "quote_source": (
+                    None
+                    if trade.snapshot.offer_date_used
+                    or "оферт" in (trade.snapshot.quote_source or "").casefold()
+                    else trade.snapshot.quote_source
+                ),
                 "quote_lag_sessions": trade.snapshot.quote_lag_sessions,
                 "quote_kind": trade.snapshot.quote_kind,
                 "quote_value": str(trade.snapshot.quote_value),
@@ -71,9 +76,6 @@ def calculation_view(calculation: Calculation) -> dict[str, object]:
                 else None,
                 "board_id": trade.snapshot.board_id,
                 "settlement_currency": trade.snapshot.settlement_currency,
-                "offer_date_used": trade.snapshot.offer_date_used.isoformat()
-                if trade.snapshot.offer_date_used
-                else None,
                 "quantity": trade.quantity,
                 "fair_value_rub": str(trade.current_fair_value),
                 "dv01_rub": str(trade.dv01),

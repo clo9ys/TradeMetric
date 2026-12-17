@@ -101,3 +101,13 @@ def test_old_incomplete_snapshot_does_not_invent_price_or_change_stored_result(f
     assert row["dirty_price_per_bond"] is None
     assert row["fair_value_rub"] == "20135"
     assert row["dv01_rub"] == "-0.1677916666666666666666666667"
+
+
+def test_history_keeps_saved_metrics_without_legacy_horizon_details():
+    calculation = saved_calculation(
+        offer_date_used=date(2027, 1, 26), quote_source="MOEX ISS; риск к оферте 2027-01-26"
+    )
+    row = calculation_view(calculation)["trades"][0]
+    assert "offer_date_used" not in row
+    assert row["quote_source"] is None
+    assert row["dv01_rub"] == str(calculation.trades[0].dv01)
