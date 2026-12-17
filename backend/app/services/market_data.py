@@ -56,6 +56,8 @@ def snapshot_to_data(snapshot: InstrumentSnapshot) -> NormalizedBondData:
         quote_as_of_at=snapshot.quote_as_of_at,
         risk_as_of_at=snapshot.risk_as_of_at,
         settlement_date=snapshot.settlement_date,
+        offer_date_used=snapshot.offer_date_used,
+        settlement_currency=snapshot.settlement_currency,
         board_id=snapshot.board_id,
     )
 
@@ -86,6 +88,8 @@ def _to_snapshot(data: NormalizedBondData) -> InstrumentSnapshot:
         quote_as_of_at=data.quote_as_of_at,
         risk_as_of_at=data.risk_as_of_at,
         settlement_date=data.settlement_date,
+        offer_date_used=data.offer_date_used,
+        settlement_currency=data.settlement_currency,
         board_id=data.board_id,
     )
 

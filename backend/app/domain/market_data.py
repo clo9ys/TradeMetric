@@ -39,6 +39,8 @@ class NormalizedBondData:
     risk_as_of_at: datetime | None = None
     settlement_date: date | None = None
     board_id: str | None = None
+    offer_date_used: date | None = None
+    settlement_currency: str | None = None
 
     @classmethod
     def from_provider(cls, **fields: object) -> Self:
@@ -61,6 +63,11 @@ class NormalizedBondData:
             raise IncompleteMarketDataError("Неизвестный источник рыночных данных")
         if not isinstance(self.currency, str) or not CURRENCY_PATTERN.fullmatch(self.currency):
             raise IncompleteMarketDataError("Валюта должна быть трёхбуквенным кодом ISO 4217")
+        if self.settlement_currency is not None and (
+            not isinstance(self.settlement_currency, str)
+            or not CURRENCY_PATTERN.fullmatch(self.settlement_currency)
+        ):
+            raise IncompleteMarketDataError("Неизвестная валюта денежных расчётов")
         if not isinstance(self.quote_kind, QuoteKind):
             raise IncompleteMarketDataError("Неизвестная единица котировки")
         if not isinstance(self.price_type, PriceType):
@@ -72,10 +79,19 @@ class NormalizedBondData:
 
         self._require_date("quote_as_of_date", self.quote_as_of_date)
         self._require_aware_datetime("fetched_at", self.fetched_at)
-        for name in ("accrued_as_of_date", "risk_as_of_date", "settlement_date"):
+        for name in ("accrued_as_of_date", "risk_as_of_date", "settlement_date", "offer_date_used"):
             value = getattr(self, name)
             if value is not None:
                 self._require_date(name, value)
+        if self.offer_date_used is not None:
+            # Для архивной сделки биржа может публиковать НКД без даты денежных расчётов.
+            cashflow_date = self.settlement_date or self.accrued_as_of_date
+            if (
+                self.coupon_type is not CouponType.FIXED
+                or cashflow_date is None
+                or self.offer_date_used <= cashflow_date
+            ):
+                raise IncompleteMarketDataError("Дата оферты должна быть позже даты оценки выплат")
         for name in ("quote_as_of_at", "risk_as_of_at"):
             value = getattr(self, name)
             if value is not None:
