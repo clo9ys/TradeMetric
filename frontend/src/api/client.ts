@@ -3,7 +3,7 @@
 export class ApiError extends Error {
   readonly status: number;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, readonly data?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
@@ -49,21 +49,19 @@ export async function apiRequest<T>(path: string, { method = 'GET', body, signal
 
   // 401 на входе означает неверный пароль, а не потерянную сессию.
   if (response.status === 401 && path !== '/api/auth/login') unauthorizedHandler?.();
-  if (!response.ok) throw new ApiError(response.status, await readError(response));
+  if (!response.ok) {
+    const data: unknown = await response.json().catch(() => undefined);
+    throw new ApiError(response.status, readError(response.status, data), data);
+  }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 
-async function readError(response: Response): Promise<string> {
-  try {
-    const data: unknown = await response.json();
-    if (data && typeof data === 'object' && 'detail' in data) {
-      const { detail } = data as { detail: unknown };
-      if (typeof detail === 'string') return detail;
-      if (Array.isArray(detail)) return 'Проверьте заполнение полей.';
-    }
-  } catch {
-    // ответ не JSON, ниже общий текст
+function readError(status: number, data: unknown): string {
+  if (data && typeof data === 'object' && 'detail' in data) {
+    const { detail } = data as { detail: unknown };
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail)) return 'Проверьте заполнение полей.';
   }
-  return response.status >= 500 ? 'Ошибка на сервере. Попробуйте позже.' : 'Не удалось выполнить запрос.';
+  return status >= 500 ? 'Ошибка на сервере. Попробуйте позже.' : 'Не удалось выполнить запрос.';
 }

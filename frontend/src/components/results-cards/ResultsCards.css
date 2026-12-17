@@ -61,3 +61,5 @@
   .result-issue, .result-issuer { max-width: none; font-size: 14px; }
   .trade-results-heading > span { font-size: 13px; }
 }
+
+.quote-warning { display: block; margin-top: .25rem; color: #80530c; font-size: .8rem; }

@@ -1,3 +1,4 @@
+import { displayDate } from '../../utils/dates';
 import { TrashIcon } from '../icons/Icons';
 import type { BondInstrument, TradeRow, TradeRowError } from '../../types/session';
 import './TradeTable.css';
@@ -21,9 +22,18 @@ export function TradeTable({ rows, readOnly = false, onChange, onRemove, instrum
       <thead><tr><th scope="col">#</th><th scope="col">ISIN</th><th scope="col">Наименование</th><th scope="col">Валюта</th><th scope="col">Эмитент</th><th scope="col">Бумаг, шт.</th><th scope="col"><span className="sr-only">Действия</span></th></tr></thead>
       <tbody>{rows.map((row, index) => <tr key={row.id}>
         <td className="row-number">{index + 1}</td>
-        <td data-label="ISIN"><input aria-label={`ISIN, строка ${index + 1}`} aria-invalid={Boolean(errors[row.id]?.isin)} aria-describedby={errors[row.id]?.isin ? `isin-error-${row.id}` : undefined} className="trade-input isin-input" placeholder="Введите ISIN" value={row.isin} maxLength={12} autoComplete="off" spellCheck={false} readOnly={readOnly} onBlur={() => onFieldBlur?.(row.id, 'isin')} onChange={event => onChange?.(row.id, 'isin', event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />{errors[row.id]?.isin && <small className="trade-field-error" id={`isin-error-${row.id}`}>{errors[row.id].isin}</small>}</td>
-        <td data-label="Наименование"><div className={`empty-field${instruments[row.isin]?.issue_name ? ' filled-field' : ''}`}>{instruments[row.isin] ? instrumentName(instruments[row.isin].issue_name) : '—'}</div></td>
-        <td data-label="Валюта"><div className={`empty-field${instruments[row.isin]?.currency ? ' filled-field' : ''}`}>{instruments[row.isin]?.currency ?? '—'}</div></td>
+        <td data-label="ISIN"><input aria-label={`ISIN, строка ${index + 1}`} aria-invalid={Boolean(errors[row.id]?.isin)} aria-describedby={[
+          errors[row.id]?.isin && `isin-error-${row.id}`,
+          errors[row.id]?.calculation && `calculation-error-${row.id}`,
+        ].filter(Boolean).join(' ') || undefined} className="trade-input isin-input" placeholder="Введите ISIN" value={row.isin} maxLength={12} autoComplete="off" spellCheck={false} readOnly={readOnly} onBlur={() => onFieldBlur?.(row.id, 'isin')} onChange={event => onChange?.(row.id, 'isin', event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />{errors[row.id]?.isin && <small className="trade-field-error" id={`isin-error-${row.id}`}>{errors[row.id].isin}</small>}
+          {errors[row.id]?.calculation && <small className="trade-field-error" id={`calculation-error-${row.id}`}>{errors[row.id].calculation}</small>}
+          {instruments[row.isin]?.offer_date_used && <small className="result-issuer">DV01 к оферте {displayDate(instruments[row.isin].offer_date_used!)}</small>}
+        </td>
+        <td data-label="Наименование"><div className={`empty-field${instruments[row.isin]?.issue_name ? ' filled-field' : ''}`}>{instruments[row.isin] ? instrumentName(instruments[row.isin].issue_name ?? undefined) : '—'}</div></td>
+        <td data-label="Валюта"><div className={`empty-field${instruments[row.isin]?.currency ? ' filled-field' : ''}`}>{instruments[row.isin]?.currency ?? '—'}</div>
+          {instruments[row.isin]?.settlement_currency && instruments[row.isin].settlement_currency !== instruments[row.isin].currency
+            && <small className="result-issuer">Торги в {instruments[row.isin].settlement_currency}</small>}
+        </td>
         <td data-label="Эмитент"><div className={`empty-field${instruments[row.isin]?.issuer_name ? ' filled-field' : ''}`} title={instruments[row.isin]?.issuer_name ?? undefined}>{instruments[row.isin]?.issuer_name || '—'}</div></td>
         <td data-label="Количество бумаг">
           <input

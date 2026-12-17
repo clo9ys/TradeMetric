@@ -1,5 +1,6 @@
+import { displayDate } from '../../utils/dates';
 import { apiRequest } from '../../api/client';
-import { calculateTrades } from '../../api/calculations';
+import { calculateTrades, instrumentErrors, quotesToConfirm } from '../../api/calculations';
 import { RequestState } from '../../components/request-state/RequestState';
 import { useEffect, useRef, useState } from 'react';
 import { draftFingerprint, readDraft, writeDraft } from '../../utils/sessionDraft';
@@ -9,7 +10,7 @@ import { SESSION_NAME_LIMIT } from '../../utils/sessionNames';
 import '../../components/session-name/SessionNameEditor.css';
 import { SessionPanel } from '../../components/session-panel/SessionPanel';
 import { createEmptyTrade, createEmptyTrades } from '../../types/session';
-import type { CalculationResult, BondInstrument, TradeRow, TradeRowError } from '../../types/session';
+import type { CalculationResult, BondInstrument, QuoteWarning, TradeRow, TradeRowError } from '../../types/session';
 
 function initialTradeCount() {
   return typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches ? 1 : 5;
@@ -33,10 +34,11 @@ export function NewSessionPage({ onCalculated }: { onCalculated: (id: string, na
   const [result, setResult] = useState<CalculationResult | null>(null);
   const [instruments, setInstruments] = useState<Record<string, BondInstrument>>({});
   const [lookupErrors, setLookupErrors] = useState<Record<string, string>>({});
-  const pendingLookups = useRef(new Set<string>());
+  const [calculationIssues, setCalculationIssues] = useState<Record<string, string>>({});
   const instrumentKey = rows.map(row => row.isin).join(',');
   const [calculationError, setCalculationError] = useState('');
   const [calculating, setCalculating] = useState(false);
+  const [quoteConfirmation, setQuoteConfirmation] = useState<{ fingerprint: string; quotes: QuoteWarning[] } | null>(null);
   const [error, setError] = useState(false);
   const [touchedFields, setTouchedFields] = useState<Record<string, Partial<Record<'isin' | 'quantity', boolean>>>>({});
   const [validationRequested, setValidationRequested] = useState(false);
@@ -90,6 +92,7 @@ export function NewSessionPage({ onCalculated }: { onCalculated: (id: string, na
     setCalculationError('');
     setError(false);
     setTouchedFields({});
+    setCalculationIssues({});
     setValidationRequested(false);
     setSavedFingerprint(draftFingerprint('', []));
     setConfirmAction(null);
@@ -101,6 +104,7 @@ export function NewSessionPage({ onCalculated }: { onCalculated: (id: string, na
     const visible: TradeRowError = {};
     if (validationRequested || touchedFields[row.id]?.isin) visible.isin = errors.isin;
     if (validationRequested || touchedFields[row.id]?.quantity) visible.quantity = errors.quantity;
+    visible.calculation = calculationIssues[row.isin] ?? instruments[row.isin]?.calculation_issue ?? undefined;
     return [row.id, visible];
   }));
 
@@ -108,8 +112,7 @@ export function NewSessionPage({ onCalculated }: { onCalculated: (id: string, na
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       for (const isin of new Set(instrumentKey.split(','))) {
-        if (!/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin) || instruments[isin] || pendingLookups.current.has(isin)) continue;
-        pendingLookups.current.add(isin);
+        if (!/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin) || instruments[isin]) continue;
         apiRequest<BondInstrument>(`/api/instruments/${encodeURIComponent(isin)}`, { signal: controller.signal })
           .then(data => {
             if (controller.signal.aborted) return;
@@ -118,8 +121,7 @@ export function NewSessionPage({ onCalculated }: { onCalculated: (id: string, na
           })
           .catch(reason => {
             if (!controller.signal.aborted) setLookupErrors(previous => ({ ...previous, [isin]: reason instanceof Error ? reason.message : 'Не удалось получить данные облигации.' }));
-          })
-          .finally(() => pendingLookups.current.delete(isin));
+          });
       }
     }, 350);
     return () => { window.clearTimeout(timer); controller.abort(); };
@@ -130,13 +132,16 @@ export function NewSessionPage({ onCalculated }: { onCalculated: (id: string, na
     setRows(previous => previous.map(row => row.id === id ? { ...row, [field]: value } : row));
     setResult(null);
     setCalculationError('');
+    setCalculationIssues({});
     setMessage('');
     setError(false);
   }
 
-  async function calculate() {
+  async function calculate(confirmedQuoteIds: string[] = []) {
     if (calculating) return;
+    setQuoteConfirmation(null);
     setCalculationError('');
+    setCalculationIssues({});
     setValidationRequested(true);
     const enteredRows = rows.filter(row => row.isin || row.quantity);
     if (enteredRows.length === 0) {
@@ -154,11 +159,13 @@ export function NewSessionPage({ onCalculated }: { onCalculated: (id: string, na
     setError(false);
     setMessage('');
     try {
-      const data = await calculateTrades(enteredRows);
+      const data = await calculateTrades(enteredRows, confirmedQuoteIds);
       setLookupErrors({});
       setInstruments(previous => ({ ...previous, ...Object.fromEntries(data.trades.map(trade => [trade.isin, {
         isin: trade.isin, issue_name: trade.issue_name ?? '', issuer_name: trade.issuer_name ?? '',
-        currency: trade.currency ?? '', coupon_type: trade.coupon_type ?? 'fixed', default_quantity: 1,
+        currency: trade.currency ?? '', coupon_type: trade.coupon_type, default_quantity: 1,
+        settlement_currency: trade.settlement_currency,
+        offer_date_used: trade.offer_date_used,
       }])) }));
       setResult(data);
       onCalculated(data.calculation_id, name);
@@ -167,6 +174,12 @@ export function NewSessionPage({ onCalculated }: { onCalculated: (id: string, na
       setMessage('');
     } catch (error) {
       setResult(null);
+      setCalculationIssues(instrumentErrors(error));
+      const quotes = quotesToConfirm(error);
+      if (quotes.length) {
+        setQuoteConfirmation({ fingerprint: submittedFingerprint, quotes });
+        return;
+      }
       setCalculationError(error instanceof TypeError || error instanceof SyntaxError ? 'Сервис временно недоступен. Проверьте соединение и попробуйте ещё раз.' : error instanceof Error ? error.message : 'Не удалось выполнить расчёт.');
     } finally {
       setCalculating(false);
@@ -178,12 +191,18 @@ export function NewSessionPage({ onCalculated }: { onCalculated: (id: string, na
     {draftStorageError && <p className="status-error" role="status">Браузер не разрешил сохранить черновик. До закрытия страницы введённые данные останутся в форме.</p>}
     <p className="draft-status" role="status">{result && !hasUnsavedChanges ? 'Расчёт сохранён в истории' : draftStorageError ? 'Черновик останется в форме до закрытия страницы.' : hasUnsavedChanges ? draftSaved ? restored ? 'Черновик восстановлен и сохранён автоматически.' : 'Черновик сохранён автоматически.' : 'Сохраняем черновик…' : 'Введите ISIN и количество бумаг, затем выполните расчёт.'}</p>
     {calculationError && <RequestState kind="error" compact title="Не удалось выполнить расчёт" onRetry={() => void calculate()}>{calculationError}</RequestState>}
+    {quoteConfirmation?.fingerprint === fingerprint && <section className="quote-confirmation" role="alert" aria-label="Подтверждение дат котировок">
+      <strong>Для некоторых бумаг доступны только более ранние цены</strong>
+      <ul>{quoteConfirmation.quotes.map(quote => <li key={quote.snapshot_id}>{quote.isin} · цена за {displayDate(quote.quote_date)} · T−{quote.lag}</li>)}</ul>
+      <button type="button" className="compact-button" onClick={() => void calculate(quoteConfirmation.quotes.map(quote => quote.snapshot_id))}>Подтвердить и сохранить расчёт</button>{' '}
+      <button type="button" className="compact-button" onClick={() => setQuoteConfirmation(null)}>Отмена</button>
+    </section>}
     {calculating && <RequestState kind="loading" compact title="Выполняем расчёт…">Получаем результаты по вашим сделкам.</RequestState>}
     <SessionPanel
       rows={rows} onChange={updateRow}
       onAdd={() => { setRows(previous => [...previous, createEmptyTrade()]); setResult(null); setCalculationError(''); setMessage(''); setError(false); }}
       onRemove={id => { setRows(previous => previous.filter(row => row.id !== id)); setResult(null); setCalculationError(''); setMessage(''); setError(false); }}
-      onCalculate={calculate} calculating={calculating} message={message} error={error}
+      onCalculate={() => void calculate()} calculating={calculating} message={message} error={error}
       rowErrors={rowErrors} onFieldBlur={(id, field) => setTouchedFields(previous => ({ ...previous, [id]: { ...previous[id], [field]: true } }))}
       instruments={instruments} result={result}
     />

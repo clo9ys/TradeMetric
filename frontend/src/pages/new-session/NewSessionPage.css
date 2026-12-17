@@ -28,3 +28,4 @@
 .draft-toolbar .clear-draft-button { min-height: 48px; font-size: 15px; margin-top: 1.875rem; }
 .draft-status { margin: .875rem 0 1.5rem; padding-inline: calc(1rem + 1px); font-size: 15px; line-height: 1.6; color: var(--color-text); }
 @media (max-width: 600px) { .draft-toolbar .clear-draft-button { margin-top: 0; } }
+.quote-confirmation { margin: 1rem 0; padding: 1rem; border: 1px solid var(--color-border); border-radius: .5rem; background: var(--color-surface); color: var(--color-heading); }

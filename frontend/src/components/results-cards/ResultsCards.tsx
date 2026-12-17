@@ -1,3 +1,4 @@
+import { displayDate } from '../../utils/dates';
 import { useState } from 'react';
 import { InfoIcon } from '../icons/Icons';
 import type { CalculationResult } from '../../types/session';
@@ -33,9 +34,14 @@ export function ResultsCards({ result }: { result?: CalculationResult | null }) 
     trigger.focus();
     setDetails({ calculationId: result.calculation_id, index });
   }
+  const earlierQuotes = new Map(result?.warnings?.map(warning => [warning.isin, warning]));
+  const earlierCount = trades.filter(({ trade }) => earlierQuotes.has(trade.isin)).length;
   const detailTrade = result && details?.calculationId === result.calculation_id ? result.trades[details.index] : null;
   return <>
     {result && <div className="result-provenance"><span>Результаты в {display.currency}</span>{result.calculated_at && <time dateTime={result.calculated_at}>{calculationTime(result.calculated_at)} МСК</time>}</div>}
+    {result?.valuation_date && <p className="result-provenance">
+      Дата оценки {displayDate(result.valuation_date)}{earlierCount > 0 && ` · ${earlierCount} из ${trades.length} позиций по более ранней цене`}
+    </p>}
     {result && display.loading && <p role="status" className="status-message">Загружаем курс {display.currency} на дату расчёта…</p>}
     {result && display.error && <p role="alert" className="status-error">{display.error}. <button type="button" onClick={() => display.chooseCurrency('RUB')}>Показать в RUB</button></p>}
     {result && display.currency !== 'RUB' && display.rate && <p className="result-provenance">Банк России · {display.document?.effective_date} · 1 {display.currency} = {display.rate} RUB · суммы в RUB разделены на этот курс</p>}
@@ -51,7 +57,13 @@ export function ResultsCards({ result }: { result?: CalculationResult | null }) 
       <div className="trade-results-scroll" role="region" aria-label="Таблица результатов по сделкам" tabIndex={0}><table><caption className="sr-only">Сделки и результаты сохранённого расчёта в {display.currency}</caption><thead><tr><th scope="col">Бумага / ISIN</th><th scope="col">Валюта бумаги</th>{sortableColumns.map(column => <th key={column.key} scope="col" aria-sort={sort?.key === column.key ? (sort.ascending ? 'ascending' : 'descending') : 'none'}>
         <button type="button" className="results-sort" onClick={() => setSort(previous => previous?.key !== column.key ? { key: column.key, ascending: true } : previous.ascending ? { key: column.key, ascending: false } : null)}>{column.label.replace('₽', display.unit)}<span className="results-sort-arrow" aria-hidden="true">{sort?.key === column.key ? (sort.ascending ? '↑' : '↓') : '↕'}</span></button>
       </th>)}<th scope="col"><span className="sr-only">Подробности</span></th></tr></thead><tbody>
-        {trades.map(({ trade, index }) => <tr key={result.calculation_id + '-' + index}><td><button type="button" className="result-isin result-isin-button" aria-label={'Открыть расчёт по ISIN ' + trade.isin + ', сделка ' + (index + 1)} onClick={event => openDetails(index, event.currentTarget)}>{trade.isin}</button><span className="result-issue">{instrumentName(trade.issue_name)}</span>{trade.issuer_name && <span className="result-issuer">{trade.issuer_name}</span>}</td><td data-label="Валюта">{trade.currency || '—'}</td><td data-label="Бумаг, шт.">{trade.quantity}<span className="position-direction">{trade.quantity < 0 ? 'Короткая' : 'Длинная'}</span></td><td data-label="Стоимость">{money(trade.fair_value_rub)}</td><td data-label="DV01">{money(trade.dv01_rub, 6)}</td><td><button type="button" className="trade-details-button" aria-label={'Подробнее о сделке ' + (index + 1) + ': ' + trade.isin} onClick={event => openDetails(index, event.currentTarget)}>Подробнее</button></td></tr>)}
+        {trades.map(({ trade, index }) => <tr key={result.calculation_id + '-' + index}><td><button type="button" className="result-isin result-isin-button" aria-label={'Открыть расчёт по ISIN ' + trade.isin + ', сделка ' + (index + 1)} onClick={event => openDetails(index, event.currentTarget)}>{trade.isin}</button><span className="result-issue">{instrumentName(trade.issue_name)}</span>{trade.issuer_name && <span className="result-issuer">{trade.issuer_name}</span>}
+          {trade.offer_date_used && <span className="result-issuer">DV01 к оферте {displayDate(trade.offer_date_used)}</span>}
+          {trade.quote_as_of_date && <span className={earlierQuotes.has(trade.isin) ? 'quote-warning' : 'result-issuer'}>
+            Цена за {displayDate(trade.quote_as_of_date)}{earlierQuotes.get(trade.isin)?.reason === 'no_trade'
+              ? ' · нет более свежей сделки' : earlierQuotes.get(trade.isin)?.reason === 'incomplete'
+                ? ' · более свежие данные неполные' : ''}
+          </span>}</td><td data-label="Валюта">{trade.currency || '—'}</td><td data-label="Бумаг, шт.">{trade.quantity}<span className="position-direction">{trade.quantity < 0 ? 'Короткая' : 'Длинная'}</span></td><td data-label="Стоимость">{money(trade.fair_value_rub)}</td><td data-label="DV01">{money(trade.dv01_rub, 6)}</td><td><button type="button" className="trade-details-button" aria-label={'Подробнее о сделке ' + (index + 1) + ': ' + trade.isin} onClick={event => openDetails(index, event.currentTarget)}>Подробнее</button></td></tr>)}
       </tbody></table></div>
     </section>}
     {result && detailTrade && details && <TradeDetails key={result.calculation_id + '-' + details.index} result={result} trade={detailTrade} index={details.index} onClose={() => setDetails(null)} />}

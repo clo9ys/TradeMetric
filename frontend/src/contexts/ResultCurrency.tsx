@@ -44,8 +44,8 @@ export const useDisplayCurrency = () => useContext(CurrencyContext);
 export function useResultCurrency(result?: CalculationResult | null) {
   const { currency, chooseCurrency, documents, loadRates } = useDisplayCurrency();
   const instant = result?.calculated_at ? new Date(result.calculated_at) : null;
-  const date = instant && !Number.isNaN(instant.getTime())
-    ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(instant) : '';
+  const date = result?.valuation_date ?? (instant && !Number.isNaN(instant.getTime())
+    ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(instant) : '');
   const document = documents[date];
   const key = `${currency}:${date}`;
   const [failure, setFailure] = useState({ key: '', message: '' });
